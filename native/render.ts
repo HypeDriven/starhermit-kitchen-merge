@@ -32,11 +32,11 @@ import { particlePool, type Look } from "./quality.ts";
 
 const PI = Math.PI;
 const KEY = 2.4;
-export const FAMILY_COLORS: Record<string, number> = { grain: 0xd9b36a, garden: 0x6fbf5a, dairy: 0xf2ead2, ember: 0xd96a4a };
+export const FAMILY_COLORS: Record<string, number> = { grain: 0xd9b36a, garden: 0x6fbf5a, dairy: 0xf2ead2, ember: 0xd96a4a, sweet: 0xe48ab8 };
 /** Colour-vision-safe palette (colour is always reinforced by shape and labels). */
-export const FAMILY_COLORS_CB: Record<string, number> = { grain: 0xddcc77, garden: 0x117733, dairy: 0xf2f2f2, ember: 0xcc6677 };
+export const FAMILY_COLORS_CB: Record<string, number> = { grain: 0xddcc77, garden: 0x117733, dairy: 0xf2f2f2, ember: 0xcc6677, sweet: 0xaa4499 };
 
-export interface Cell { kind: "item" | "gen"; family: string; tier?: number }
+export interface Cell { kind: "item" | "gen" | "stove"; family: string; tier?: number; cooked?: boolean }
 export interface BoardState { cols: number; rows: number; board: (Cell | null)[] }
 type Theme = (typeof THEMES)[number];
 
@@ -53,6 +53,12 @@ function familyGeometry(family: string, tier: number, k = 1): BufferGeometry {
     case "garden": return new IcosahedronGeometry(0.16 + tier * 0.045, k >= 1.5 ? 2 : 1);
     case "dairy": return new CylinderGeometry(0.13 + tier * 0.03, 0.17 + tier * 0.03, 0.16 + tier * 0.06, seg(14, k, 8));
     case "ember": return new ConeGeometry(0.16 + tier * 0.04, 0.3 + tier * 0.08, 8);
+    case "sweet": {
+      const g = new BoxGeometry(0.2 + tier * 0.035, 0.2 + tier * 0.035, 0.2 + tier * 0.035);
+      g.rotateY(PI / 4);
+      g.rotateX(PI / 4);
+      return g;
+    }
     default: return new BoxGeometry(0.3, 0.3, 0.3);
   }
 }
@@ -345,7 +351,7 @@ function makeItem(cell: Cell): Mesh {
   const tier = cell.tier ?? 1;
   const c = colors()[cell.family] ?? 0xffffff;
   const mesh = new Mesh(familyGeometry(cell.family, tier, k), itemMaterial(c, {
-    emissive: c, emissiveIntensity: tier >= 5 ? 0.45 : tier >= 4 ? 0.25 : 0.05,
+    emissive: cell.cooked ? 0xff7a2a : c, emissiveIntensity: cell.cooked ? 0.6 : tier >= 5 ? 0.45 : tier >= 4 ? 0.25 : 0.05,
   }));
   mesh.castShadow = true;
   mesh.receiveShadow = true;
@@ -358,6 +364,25 @@ function makeItem(cell: Cell): Mesh {
     mesh.add(ring);
   }
   return mesh;
+}
+/** The finishing stove: an iron block with a glowing hob. */
+function makeStove(i: number): void {
+  const g = new Group();
+  const body = new Mesh(new BoxGeometry(0.84, 0.3, 0.84), mat({ color: 0x3a3a40, roughness: 0.5, metalness: 0.6 }));
+  body.castShadow = true;
+  body.receiveShadow = true;
+  body.movable = false;
+  const top = new Mesh(new TorusGeometry(0.22, 0.06, 8, 24), mat({ color: 0xff7a2a, roughness: 0.4, emissive: 0xff5a10, emissiveIntensity: 0.8 }));
+  top.rotation.x = -PI / 2;
+  top.position.y = 0.2;
+  const flame = new Mesh(new ConeGeometry(0.11, 0.3, 8), mat({ color: 0xffb040, roughness: 0.4, emissive: 0xff7a2a, emissiveIntensity: 1 }));
+  flame.position.y = 0.35;
+  g.add(body, top, flame);
+  const p = cellPos(i);
+  g.position.set(p.x, 0.15, p.z);
+  g.userData = { cell: i, top: flame };
+  scene.add(g);
+  genViews.set(i, g);
 }
 function makeGenerator(i: number, family: string): void {
   const g = new Group();
@@ -426,6 +451,11 @@ export function syncState(state: BoardState): void {
   const seenItems = new Set<number>(), seenGens = new Set<number>();
   state.board.forEach((cell, i) => {
     if (!cell) return;
+    if (cell.kind === "stove") {
+      seenGens.add(i);
+      if (!genViews.has(i)) makeStove(i);
+      return;
+    }
     if (cell.kind === "gen") {
       seenGens.add(i);
       if (!genViews.has(i)) makeGenerator(i, cell.family);
@@ -433,7 +463,7 @@ export function syncState(state: BoardState): void {
     }
     seenItems.add(i);
     const v = itemViews.get(i);
-    const sig = `${cell.family}:${cell.tier}`;
+    const sig = `${cell.family}:${cell.tier}:${cell.cooked ? 1 : 0}`;
     if (!v || v.userData.sig !== sig) {
       if (v) { scene.remove(v); disposeTree(v); }
       const mesh = makeItem(cell);

@@ -1,7 +1,7 @@
 // Kitchen Merge — versioned content: levels, tutorials, themes, achievements.
 // All content is data with identifier, seed, initial state, goals, allowed
 // mechanics, par values, tutorial flags and presentation theme.
-import { FAMILY_KEYS, hashString } from './rules.js';
+import { FAMILY_KEYS, CORE_FAMILIES, hashString } from './rules.js';
 
 export const CONTENT_VERSION = 2;
 
@@ -44,7 +44,7 @@ function journeyLevel(n) {
   const stage = n + 1;
   const mastery = stage % 8 === 0;
   const famCount = Math.min(1 + Math.floor(n / 6), 4);
-  const families = FAMILY_KEYS.slice(0, famCount);
+  const families = CORE_FAMILIES.slice(0, famCount);
   const seed = hashString('journey:' + stage);
   const orderMaxTier = Math.min(1 + Math.floor(n / 8), 4);
   const base = {
@@ -56,7 +56,8 @@ function journeyLevel(n) {
     cols: 6, rows: 6,
     families,
     orderMaxTier,
-    openOrders: mastery ? 3 : 2,
+    openOrders: mastery || stage > 2 ? 3 : 2,
+    startItems: stage > 2 ? 3 : 0,
     theme: THEMES[Math.floor(n / 8) % THEMES.length].id,
     tutorial: stage === 1,
     mastery,
@@ -85,7 +86,7 @@ export function dailyLevel(dateIso) {
     kind: 'daily',
     seed,
     cols: 6, rows: 6,
-    families: FAMILY_KEYS.slice(0, famCount),
+    families: CORE_FAMILIES.slice(0, famCount),
     orderMaxTier: 3 + (day % 2),
     openOrders: 3,
     timeLimit: 2400, // 4 minutes
@@ -111,7 +112,7 @@ export function practiceLevel(difficulty) {
     kind: 'practice',
     seed: hashString('practice:' + difficulty + ':' + new Date().toISOString().slice(0, 10)),
     cols: 6, rows: 6,
-    families: FAMILY_KEYS.slice(0, d.famCount),
+    families: CORE_FAMILIES.slice(0, d.famCount),
     orderMaxTier: d.orderMaxTier,
     openOrders: d.openOrders,
     timeLimit: d.timeLimit,
@@ -126,14 +127,53 @@ export function practiceLevel(difficulty) {
 // ------------------------------------------------------- Challenge ----
 export const CHALLENGES = [
   { id: 'ch-speed', name: 'Speed Service', blurb: '90 seconds. Serve as many orders as you can.',
-    level: { kind: 'challenge', cols: 6, rows: 6, families: ['grain', 'garden'], orderMaxTier: 2, openOrders: 3, timeLimit: 900, theme: 'midnight' } },
+    level: { kind: 'challenge', cols: 6, rows: 6, families: ['grain', 'garden'], orderMaxTier: 3, openOrders: 3, orderTime: 250, startItems: 5, timeLimit: 900, theme: 'midnight' } },
   { id: 'ch-moves', name: 'Thirty Moves', blurb: 'Exactly 30 moves. Plan every merge.',
     level: { kind: 'challenge', cols: 6, rows: 6, families: ['grain', 'dairy'], orderMaxTier: 3, openOrders: 2, moveLimit: 30, theme: 'sunrise' } },
   { id: 'ch-narrow', name: 'Narrow Counter', blurb: 'A cramped 4x5 board with all four stations.',
-    level: { kind: 'challenge', cols: 4, rows: 5, families: FAMILY_KEYS, orderMaxTier: 3, openOrders: 3, timeLimit: 2400, theme: 'coastal' } },
+    level: { kind: 'challenge', cols: 4, rows: 5, families: CORE_FAMILIES, orderMaxTier: 3, openOrders: 3, timeLimit: 2400, theme: 'coastal' } },
   { id: 'ch-gourmet', name: 'Gourmet Rush', blurb: 'Only high-tier orders. Long chains, big values.',
     level: { kind: 'challenge', cols: 6, rows: 6, families: ['ember', 'dairy'], orderMaxTier: 5, openOrders: 2, timeLimit: 3000, theme: 'garden' } },
+  { id: 'ch-pairs', name: 'Two-Dish Tickets', blurb: 'Serve both dishes to complete each ticket.',
+    level: { kind: 'challenge', cols: 6, rows: 6, families: ['grain', 'garden'], orderMaxTier: 2, openOrders: 1, ordersTarget: 2, timeLimit: 1200, theme: 'garden', pairedOrders: true } },
 ].map((c) => ({ ...c, level: { ...c.level, id: c.id, version: CONTENT_VERSION, seed: hashString(c.id), name: c.name } }));
+
+// ---------------------------------------------------------- Kitchens ----
+// After the home counter, service moves to other rooms. Each has its own
+// stations and board, and stocks the larder's sweets; each opens once the
+// previous one has been served (the first is open from the start).
+export const KITCHENS = [
+  { id: 'kt-cart', name: 'Street Cart', blurb: 'A small 5x5 cart with a stove. Finish the bigger plates on it.', par: 900,
+    level: { kind: 'kitchen', cols: 5, rows: 5, families: ['grain', 'sweet'], orderMaxTier: 4, openOrders: 2, ordersTarget: 6, timeLimit: 3000, theme: 'sunrise', stove: true, startItems: 4 } },
+  { id: 'kt-galley', name: 'Seaside Galley', blurb: 'Three stations, a stove, and Sweets up to tier 6.', par: 1500,
+    level: { kind: 'kitchen', cols: 6, rows: 5, families: ['garden', 'dairy', 'sweet'], orderMaxTier: 5, openOrders: 3, ordersTarget: 8, timeLimit: 3600, theme: 'coastal', stove: true } },
+  { id: 'kt-market', name: 'Night Market', blurb: 'Every station on a busy counter. Serve the long chains.', par: 2600,
+    level: { kind: 'kitchen', cols: 6, rows: 6, families: FAMILY_KEYS, orderMaxTier: 6, openOrders: 3, ordersTarget: 10, timeLimit: 4200, theme: 'midnight', stove: true } },
+].map((c) => ({ ...c, level: { ...c.level, id: c.id, version: CONTENT_VERSION, seed: hashString(c.id), name: c.name, par: c.par } }));
+
+// ---------------------------------------------------------- Regulars ----
+// Named regulars: who an order is for is derived from the round's seed and the
+// order id (nothing is stored in the rules state, so replays are unchanged).
+export const REGULARS = ['Marta', 'Mr. Okafor', 'Lena', 'Captain Reyes', 'Priya', 'Old Tom', 'Yuki', 'Ines'];
+export const ASK_LINES = ['{dish}, please — and quickly!', 'Could I have the {dish}?', 'I have been dreaming of the {dish}.'];
+export const THANKS_LINES = ['Perfect, thank you!', 'Just what I wanted!', 'See you tomorrow!'];
+export function regularFor(seed, orderId) {
+  const h = hashString('regular:' + seed + ':' + orderId);
+  return { name: REGULARS[h % REGULARS.length], ask: (h >>> 4) % ASK_LINES.length, thanks: (h >>> 8) % THANKS_LINES.length };
+}
+
+// ------------------------------------------------------ Dining room ----
+// Served tickets (a lifetime count) earn fittings; the player places them.
+export const ROOM_ITEMS = [
+  { id: 'chair', name: 'Oak Chairs', at: 1 },
+  { id: 'lamp', name: 'Brass Lamp', at: 5 },
+  { id: 'cloth', name: 'Checked Tablecloth', at: 12 },
+  { id: 'plant', name: 'Window Plant', at: 25 },
+  { id: 'rug', name: 'Woven Rug', at: 40 },
+  { id: 'chalk', name: 'Chalkboard Menu', at: 60 },
+  { id: 'bar', name: 'Counter Stools', at: 90 },
+  { id: 'lights', name: 'String Lights', at: 130 },
+];
 
 // ---------------------------------------------------- Achievements ----
 // Small static set, stable lowercase keys, idempotent unlocks.
@@ -160,9 +200,10 @@ export function validateLevel(level) {
   }
   if (level.timeLimit != null && level.timeLimit > 36000) errors.push('duration exceeds 6 minutes');
   if (level.moveLimit != null && level.moveLimit > 500) errors.push('move limit unbounded');
-  if (level.orderMaxTier > 5) errors.push('order tier out of range');
+  if (level.orderMaxTier > 6) errors.push('order tier out of range');
   // Reachability: orders only request families present on the board.
   if (level.families.some((f) => !FAMILY_KEYS.includes(f))) errors.push('unknown family');
+  if (level.pairedOrders && new Set(level.families).size < 2) errors.push('paired orders need two families');
   return errors;
 }
 
@@ -173,6 +214,7 @@ export function validateAll() {
     ...JOURNEY_LEVELS,
     dailyLevel('2026-01-01'),
     ...CHALLENGES.map((c) => c.level),
+    ...KITCHENS.map((k) => k.level),
   ];
   for (const l of all) {
     const errs = validateLevel(l);

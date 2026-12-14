@@ -43,14 +43,22 @@ export const FAMILIES = {
   garden: { name: 'Garden', tiers: ['Leaf', 'Chopped Veg', 'Garden Salad', 'Roast Platter', 'Feast Bowl'], base: 12 },
   dairy:  { name: 'Dairy',  tiers: ['Milk Jug', 'Curds', 'Soft Cheese', 'Aged Wheel', 'Golden Fondue'], base: 14 },
   ember:  { name: 'Ember',  tiers: ['Skewer', 'Sear', 'Grill Plate', 'Smoke Roast', 'Fire Banquet'], base: 16 },
+  // The wider larder: a sixth-tier chain that only the street kitchens stock.
+  sweet:  { name: 'Sweet',  tiers: ['Berry', 'Jam', 'Tartlet', 'Layer Cake', 'Dessert Tower', 'Showpiece Cake'], base: 18 },
 };
 export const FAMILY_KEYS = Object.keys(FAMILIES);
+/** The four chains every counter has; the larder's extra chains join them in the kitchens. */
+export const CORE_FAMILIES = ['grain', 'garden', 'dairy', 'ember'];
 export const MAX_TIER = 5;
+/** Top tier of one chain (the sweets run to six). */
+export const maxTierOf = (family) => FAMILIES[family].tiers.length;
+/** Tier from which a stove level's plates are finished on the stove before serving. */
+export const FINISH_TIER = 3;
 
 // ---------------------------------------------------------- State shape ----
 // state = {
 //   version, seed, tick (monotonic), phase: 'active'|'ended',
-//   cols, rows, board: [cell,...]  cell = null | {kind:'item',family,tier} | {kind:'gen',family}
+//   cols, rows, board: [cell,...]  cell = null | {kind:'item',family,tier,cooked?} | {kind:'gen',family} | {kind:'stove'}
 //   orders: [{id,family,tier,timeLeft,maxTime,value}],
 //   nextOrderId, orderSpawnIn (ticks),
 //   timeLimit (ticks), ordersTarget, fulfilled, score components,
@@ -70,6 +78,7 @@ export function createGame(level, seedOverride) {
     const col = Math.min(Math.floor(((i * 2 + 1) * cols) / (fams.length * 2)), cols - 1);
     board[(rows - 1) * cols + col] = { kind: 'gen', family: fam };
   });
+  if (level.stove) board[Math.floor(cols / 2)] = { kind: 'stove' };
   const state = {
     version: RULES_VERSION,
     levelId: level.id,
@@ -99,6 +108,14 @@ export function createGame(level, seedOverride) {
   // Prime initial orders.
   const opening = Math.min(level.openOrders || 2, 3);
   for (let i = 0; i < opening; i++) spawnOrder(state, level);
+  // A busy counter: levels may open with a few tier-1 ingredients already on the board.
+  for (let i = 0; i < (level.startItems || 0); i++) {
+    const empties = [];
+    board.forEach((c, j) => { if (c === null) empties.push(j); });
+    if (!empties.length) break;
+    const at = empties[Math.floor(state._streams.rules() * empties.length)];
+    board[at] = { kind: 'item', family: fams[Math.floor(state._streams.rules() * fams.length)], tier: 1 };
+  }
   return state;
 }
 
@@ -138,16 +155,32 @@ function spawnOrder(state, level) {
   const rng = state._streams.rules;
   const fams = level.families;
   const family = fams[Math.floor(rng() * fams.length)];
-  const maxOrderTier = Math.min(level.orderMaxTier || 3, MAX_TIER);
+  const maxOrderTier = Math.min(level.orderMaxTier || 3, level.orderMaxTier > MAX_TIER ? maxTierOf(family) : MAX_TIER);
   const tier = 1 + Math.floor(rng() * maxOrderTier);
-  const value = FAMILIES[family].base * tier * tier;
+  let value = FAMILIES[family].base * tier * tier;
+  // On a stove level the plates from FINISH_TIER up are finished on the stove first (worth half again).
+  const finish = !!level.stove && tier >= FINISH_TIER;
+  if (finish) value = Math.floor(value * 1.5);
+  let dishes;
+  if (level.pairedOrders) {
+    const others = fams.filter((f) => f !== family);
+    const second = others[Math.floor(rng() * others.length)];
+    const secondTier = 1 + Math.floor(rng() * maxOrderTier);
+    dishes = [{ family, tier, served: false }, { family: second, tier: secondTier, served: false }];
+    value += FAMILIES[second].base * secondTier * secondTier;
+  }
   state.orders.push({
     id: state.nextOrderId++,
     family, tier,
-    timeLeft: ORDER_TIME, maxTime: ORDER_TIME,
-    value,
+    timeLeft: level.orderTime || ORDER_TIME, maxTime: level.orderTime || ORDER_TIME,
+    value, ...(finish ? { finish: true } : {}), ...(dishes ? { dishes } : {}),
   });
   return true;
+}
+
+export function orderNeedsDish(order, item) {
+  return (order.dishes ?? [order]).some((dish) =>
+    !dish.served && dish.family === item.family && dish.tier === item.tier && !!order.finish === !!item.cooked);
 }
 
 // ------------------------------------------------------- Legal actions ----
@@ -164,15 +197,16 @@ export function legalActions(state) {
     } else if (c.kind === 'item') {
       for (let j = 0; j < board.length; j++) {
         const t = board[j];
-        if (t && t.kind === 'item' && j !== i && t.family === c.family && t.tier === c.tier && c.tier < MAX_TIER) {
+        if (t && t.kind === 'item' && j !== i && t.family === c.family && t.tier === c.tier && !c.cooked && !t.cooked && c.tier < maxTierOf(c.family)) {
           actions.push({ kind: 'merge', from: i, to: j });
         }
       }
       for (const o of state.orders) {
-        if (o.family === c.family && o.tier === c.tier) {
+        if (orderNeedsDish(o, c)) {
           actions.push({ kind: 'submit', cell: i, order: o.id });
         }
       }
+      if (!c.cooked && c.tier >= FINISH_TIER && board.some((x) => x && x.kind === 'stove')) actions.push({ kind: 'cook', cell: i });
       actions.push({ kind: 'trash', cell: i });
     }
   }
@@ -196,7 +230,8 @@ export function explainInvalid(state, cmd) {
       if (cmd.from === cmd.to) return 'An item cannot merge with itself.';
       if (a.family !== b.family) return 'Different ingredient families cannot merge.';
       if (a.tier !== b.tier) return 'Only identical items merge.';
-      if (a.tier >= MAX_TIER) return 'This dish is already at its highest tier.';
+      if (a.cooked || b.cooked) return 'A finished dish cannot be merged.';
+      if (a.tier >= maxTierOf(a.family)) return 'This dish is already at its highest tier.';
       return 'Not a legal action.';
     }
     case 'submit': {
@@ -204,7 +239,15 @@ export function explainInvalid(state, cmd) {
       if (!c || c.kind !== 'item') return 'Select a dish to serve.';
       const o = state.orders.find((x) => x.id === cmd.order);
       if (!o) return 'That order is no longer waiting.';
-      if (o.family !== c.family || o.tier !== c.tier) return 'The dish does not match that order.';
+      if (!orderNeedsDish(o, c)) return 'The dish does not match that order.';
+      return 'Not a legal action.';
+    }
+    case 'cook': {
+      const c = cellAt(cmd.cell);
+      if (!board.some((x) => x && x.kind === 'stove')) return 'This kitchen has no stove.';
+      if (!c || c.kind !== 'item') return 'Select a dish to finish.';
+      if (c.cooked) return 'That dish is already finished.';
+      if (c.tier < FINISH_TIER) return 'Only plates of tier 3 and up go on the stove.';
       return 'Not a legal action.';
     }
     case 'trash': {
@@ -256,6 +299,8 @@ export function applyCommand(state, level, cmd) {
       board[cmd.to] = { kind: 'item', family: a.family, tier: a.tier + 1 };
       board[cmd.from] = null;
       state.moves++;
+      // Merging pays as you go: twice the new tier, so the score moves between serves.
+      state.score.orders += 2 * (a.tier + 1);
       events.push({ type: 'merge', cell: cmd.to, from: cmd.from, family: a.family, tier: a.tier + 1 });
       break;
     }
@@ -263,24 +308,41 @@ export function applyCommand(state, level, cmd) {
       const c = board[cmd.cell];
       const oi = state.orders.findIndex((x) => x.id === cmd.order);
       const order = state.orders[oi];
-      state.orders.splice(oi, 1);
       board[cmd.cell] = null;
       state.moves++;
+      if (order.dishes) {
+        const dish = order.dishes.find((d) => !d.served && d.family === c.family && d.tier === c.tier);
+        dish.served = true;
+        if (order.dishes.some((d) => !d.served)) {
+          events.push({ type: 'serve-dish', cell: cmd.cell, order, dish: { family: c.family, tier: c.tier } });
+          break;
+        }
+      }
+      state.orders.splice(oi, 1);
       state.fulfilled++;
       // Streak: consecutive submissions within 60 ticks (6 s) chain.
       const chained = state.tick - state.lastSubmitTick <= 60;
       state.streak = chained ? state.streak + 1 : 1;
       state.bestStreak = Math.max(state.bestStreak, state.streak);
       state.lastSubmitTick = state.tick;
-      const streakBonus = (state.streak - 1) * Math.floor(order.value * 0.2);
+      const streakBonus = Math.min(state.streak - 1, 4) * Math.floor(order.value * 0.2); // the chain pays up to x5
+      // A quick serve earns up to half the order's value again, by the share of its timer left.
+      const speedBonus = Math.floor(order.value * 0.5 * Math.max(0, order.timeLeft) / order.maxTime);
+      order.value += speedBonus;
       state.score.orders += order.value;
       state.score.streaks += streakBonus;
-      events.push({ type: 'submit', cell: cmd.cell, order, streak: state.streak, gained: order.value + streakBonus });
+      events.push({ type: 'submit', cell: cmd.cell, order, dish: { family: c.family, tier: c.tier }, streak: state.streak, gained: order.value + streakBonus });
       // Replacement order arrives shortly.
       if (state.orderSpawnIn <= 0) state.orderSpawnIn = 30;
       if (state.ordersTarget != null && state.fulfilled >= state.ordersTarget) {
         endGame(state, 'orders-complete', events);
       }
+      break;
+    }
+    case 'cook': {
+      board[cmd.cell] = { ...board[cmd.cell], cooked: true };
+      state.moves++;
+      events.push({ type: 'cook', cell: cmd.cell, family: board[cmd.cell].family, tier: board[cmd.cell].tier });
       break;
     }
     case 'trash': {
@@ -317,9 +379,11 @@ export function advance(state, level) {
       state.orders.splice(i, 1);
       state.streak = 0;
       events.push({ type: 'expire', order: o });
-      if (state.orderSpawnIn <= 0) state.orderSpawnIn = 40;
+      if (state.orderSpawnIn <= 0) state.orderSpawnIn = 15;
     }
   }
+  // Keep the counter stocked: a serve or expiry while a replacement is already due must not leave it short.
+  if (state.orderSpawnIn <= 0 && state.orders.length < Math.min(level.openOrders || 2, MAX_ORDERS) && (state.ordersTarget == null || state.orders.length < state.ordersTarget - state.fulfilled)) state.orderSpawnIn = 12;
   if (state.orderSpawnIn > 0) {
     state.orderSpawnIn--;
     if (state.orderSpawnIn === 0) {
@@ -335,7 +399,8 @@ function endGame(state, reason, events) {
   // Board efficiency: reward open cells at the end.
   const total = state.board.length;
   const empty = state.board.filter((c) => c === null).length;
-  state.score.efficiency = Math.round((empty / total) * 100);
+  // Board efficiency rewards a tidy board only once something has been served.
+  state.score.efficiency = state.fulfilled > 0 ? Math.round((empty / total) * 100) : 0;
   events.push({ type: 'end', reason });
 }
 

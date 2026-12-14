@@ -23,6 +23,19 @@ export function parseDoc(v) {
   };
 }
 
+// The recipe book: progress.recipes maps "family:tier" to the ISO time the dish
+// was first served. Older saves have no such key and read as an empty book.
+export const recipeKey = (family, tier) => family + ':' + tier;
+
+/** Fills the page for a served dish; true when it is the first time (progress is changed in place). */
+export function recordRecipe(progress, family, tier, at) {
+  if (!progress.recipes || typeof progress.recipes !== 'object' || Array.isArray(progress.recipes)) progress.recipes = {};
+  const key = recipeKey(family, tier);
+  if (progress.recipes[key]) return false;
+  progress.recipes[key] = at;
+  return true;
+}
+
 // Another device saved since this one last loaded the slot: keep the better of
 // each side's progress (furthest journey stage, best stars, every lesson,
 // achievement, play day and mastery stage) and both score tables, and keep this
@@ -40,11 +53,18 @@ export function mergeDocs(remote, local) {
     const o = achievements[k];
     achievements[k] = !o ? v : { ...o, at: String(o.at) < String(v && v.at) ? o.at : (v && v.at) || o.at, announced: !!(o.announced || (v && v.announced)) };
   }
+  const recipes = { ...obj(rp.recipes) };
+  for (const [k, v] of Object.entries(obj(lp.recipes))) recipes[k] = recipes[k] && String(recipes[k]) < String(v) ? recipes[k] : v;
+  // The dining room: the larger lifetime count, every placed fitting; kitchens keep the better stars.
+  const room = { served: Math.max(Number(obj(rp.room).served) || 0, Number(obj(lp.room).served) || 0),
+    placed: { ...obj(obj(rp.room).placed), ...obj(obj(lp.room).placed) } };
+  const kitchens = { ...obj(rp.kitchens) };
+  for (const [k, v] of Object.entries(obj(lp.kitchens))) kitchens[k] = Math.max(Number(kitchens[k]) || 0, Number(v) || 0);
   const masteryStages = union(rp.masteryStages, lp.masteryStages);
   const progress = {
     ...rp, ...lp,
     journeyStage: Math.max(Number(rp.journeyStage) || 0, Number(lp.journeyStage) || 0),
-    stars, achievements,
+    stars, achievements, recipes, room, kitchens,
     tutorialsDone: union(rp.tutorialsDone, lp.tutorialsDone),
     playDays: union(rp.playDays, lp.playDays),
     masteryStages,

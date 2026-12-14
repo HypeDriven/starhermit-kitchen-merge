@@ -33,14 +33,15 @@ import { frame } from "starhermit:engine";
 import { bindingLabel, requestRebind } from "starhermit:input";
 import * as draw from "starhermit:draw";
 import * as ui from "starhermit:ui";
-import { totalScore } from "../js/rules.js";
-import { CHALLENGES, JOURNEY_LEVELS, THEMES, TUTORIALS } from "../js/content.js";
+import { FAMILIES, maxTierOf, orderNeedsDish, totalScore } from "../js/rules.js";
+import { recipeKey } from "../js/save.js";
+import { CHALLENGES, JOURNEY_LEVELS, KITCHENS, ROOM_ITEMS, THEMES, TUTORIALS } from "../js/content.js";
 import { store } from "../js/session.js";
 import { account, N, T } from "./i18n.ts";
 import * as platform from "./platform.ts";
 import * as render from "./render.ts";
 import {
-  PRACTICE_LABELS, PRACTICE_SUBS, app, back, canServe, canUndo, cellAction, closePause, copyInvite, discard, dishName, drag,
+  PRACTICE_LABELS, PRACTICE_SUBS, app, back, canCook, canServe, cook, kitchenUnlocked, openRoom, regularOf, roomState, togglePlaced, canUndo, cellAction, closePause, copyInvite, discard, dishName, drag,
   familyName, grid, hasSelection, hint, itemLabel, leaderboardLine, leaveRound, levelBlurb, levelName, nextStage, objectiveText,
   openDaily, openHelp, openList, openPause, openScores, openSettings, openSetup, play, practice, replayTutorials, resultsTitle,
   retry, saveSettings, serve, settings, show, signIn, startRound, tutorialLevel, undo, type Cell, type Level, type Mode,
@@ -126,6 +127,7 @@ function drawScreensImmediate(): void {
     case "help": helpScreen(L); break;
     case "settings": settingsScreen(L); break;
     case "scores": scoresScreen(L); break;
+    case "room": roomScreen(L); break;
     case "play": playScreen(L); break;
   }
   if (app.screen === "play") overlays(L);
@@ -196,6 +198,8 @@ function titleScreen(L: Layout): void {
       { id: "btn-journey", text: T("Journey") + (journeyPill ? ` — ${journeyPill}` : ""), act: () => openList("journey") },
       { id: "btn-practice", text: T("Practice"), act: () => openList("practice") },
       { id: "btn-challenge", text: T("Challenges"), act: () => openList("challenges") },
+      { id: "btn-kitchens", text: T("Kitchens"), act: () => openList("kitchens") },
+      { id: "btn-room", text: T("Dining Room"), act: openRoom },
       { id: "btn-scores", text: T("Scores"), act: openScores },
       { id: "btn-help", text: T("How to Play"), act: () => openHelp("title") },
       { id: "btn-settings", text: T("Settings"), act: () => openSettings("title") },
@@ -246,13 +250,21 @@ function listItems(): { label: string; sub: string; locked: boolean; act: () => 
       });
     case "practice":
       return ["relaxed", "standard", "intense"].map((d) => ({ label: T(PRACTICE_LABELS[d]!), sub: T(PRACTICE_SUBS[d]!), locked: false, act: () => practice(d) }));
+    case "kitchens": {
+      const stars = (p as unknown as { kitchens?: Record<string, number> }).kitchens ?? {};
+      return (KITCHENS as { id: string; name: string; blurb: string; level: Level }[]).map((c, i) => {
+        const locked = !kitchenUnlocked(i);
+        const got = stars[c.id] ?? 0;
+        return { label: T(c.name) + (got ? " " + "★".repeat(got) : ""), sub: locked ? T("Locked") : T(c.blurb), locked, act: () => openSetup(c.level, "kitchen") };
+      });
+    }
     default:
       return (CHALLENGES as { name: string; blurb: string; level: Level }[]).map((c) => ({
         label: T(c.name), sub: T(c.blurb), locked: false, act: () => openSetup(c.level, "challenge"),
       }));
   }
 }
-const LIST_TITLES: Record<string, string> = { learn: N("Learn"), journey: N("Journey"), practice: N("Practice"), challenges: N("Challenges") };
+const LIST_TITLES: Record<string, string> = { learn: N("Learn"), journey: N("Journey"), practice: N("Practice"), challenges: N("Challenges"), kitchens: N("Kitchens") };
 function listScreen(L: Layout): void {
   const items = listItems();
   card("list", L, 720, "panel", (w) => {
@@ -417,10 +429,26 @@ function scoresScreen(L: Layout): void {
     flow("scores-tabs", [
       { id: "btn-scores-local", text: T("Local"), style: [app.scoresView === "local" ? "small-on" : "small-btn"], act: () => { app.scoresView = "local"; } },
       { id: "btn-scores-global", text: T("Global (daily)"), style: [app.scoresView === "global" ? "small-on" : "small-btn"], act: () => { app.scoresView = "global"; } },
+      { id: "btn-scores-book", text: T("Dishes served"), style: [app.scoresView === "book" ? "small-on" : "small-btn"], act: () => { app.scoresView = "book"; } },
     ], w);
     gapV(12);
     ui.column("scores-list", () => {
-      if (app.scoresView === "local") {
+      if (app.scoresView === "book") {
+        // The recipe book: a page per dish of every chain, filled the first time it is served.
+        const recipes = (store.getProgress() as { recipes: Record<string, string> }).recipes ?? {};
+        const total = Object.keys(FAMILIES).reduce((n, f) => n + maxTierOf(f), 0);
+        const found = Object.keys(FAMILIES).reduce((n, f) => n + Array.from({ length: maxTierOf(f) }, (_, i) => recipes[recipeKey(f, i + 1)] ? 1 : 0).reduce((a: number, b: number) => a + b, 0), 0);
+        para(T("Served: {n}", { n: `${found}/${total}` }), w, "strong", "book-count");
+        for (const fam of Object.keys(FAMILIES)) {
+          ui.column(`book-${fam}`, () => {
+            para(familyName(fam), w - 30, "h3");
+            for (let tier = 1; tier <= maxTierOf(fam); tier++) {
+              const known = !!recipes[recipeKey(fam, tier)];
+              para(known ? `T${tier} · ${itemLabel({ kind: "item", family: fam, tier })}` : `T${tier} · ${T("Locked")}`, w - 30, known ? "body" : "muted", `book-${fam}-${tier}`);
+            }
+          }, { style: "card", width: w, spacing: 4 });
+        }
+      } else if (app.scoresView === "local") {
         const all = store.getScores() as Record<string, { sessionId: string; score: number; fulfilled: number; date: string }[]>;
         const ids = Object.keys(all).sort();
         if (!ids.length) para(T("No scores yet — play a round!"), w, "muted");
@@ -436,6 +464,29 @@ function scoresScreen(L: Layout): void {
     }, { spacing: 12, width: w });
     gapV(16);
     flow("scores-back", [{ id: "btn-back", text: T("Back"), act: () => show("title", "btn-scores") }], w);
+  });
+}
+
+function roomScreen(L: Layout): void {
+  const room = roomState();
+  card("room", L, 720, "panel", (w) => {
+    heading("h2", T("Dining Room"), w, "room-heading");
+    gapV(4);
+    const items = ROOM_ITEMS as { id: string; name: string; at: number }[];
+    const earned = items.filter((x) => room.served >= x.at).length;
+    para(T("Tickets served: {n}. Fittings earned: {got}/{all}.", { n: room.served, got: earned, all: items.length }), w, "strong", "room-count");
+    if (app.roomNote) para(app.roomNote, w, "muted", "room-note");
+    gapV(8);
+    ui.column("room-items", () => {
+      items.forEach((it, i) => {
+        const has = room.served >= it.at;
+        const placed = has && room.placed[it.id];
+        const label = has ? `${T(it.name)} — ${placed ? T("Placed") : T("In storage")}` : `${T(it.name)} — ${T("Serve {n} tickets", { n: it.at })}`;
+        button({ id: `room-${i}`, text: label, style: placed ? ["small-on"] : PLAIN, disabled: !has, act: () => togglePlaced(it.id) }, w);
+      });
+    }, { spacing: 8, width: w });
+    gapV(16);
+    flow("room-back", [{ id: "btn-back", text: T("Back"), act: () => show("title", "btn-room") }], w);
   });
 }
 
@@ -462,6 +513,7 @@ function hud(L: Layout): number {
     ui.row("hud-row", () => {
       ui.column("hud-left", () => {
         ui.style(__l10nStyle("hud-title"), __l10nStyle(phone ? { text: { size: 13.6 } } : {})).id("hud-objective").label(objectiveText(r.level));
+        if (r.mode !== "tutorial") ui.style(__l10nStyle("muted")).id("hud-level").label(levelName(r.level));
         if (timer) ui.style(__l10nStyle(urgent ? "hud-urgent" : "hud-timer")).id("hud-timer").label(timer);
       }, { spacing: 2 });
       ui.spacer();
@@ -479,21 +531,31 @@ function ordersRail(w: number, strip: boolean): void {
   const s = app.round!.session.state;
   para(T("Orders").toLocaleUpperCase(), w, "rail-title");
   const chipMin = strip ? (w < 400 ? 110 : 130) : w;
-  const per = strip ? Math.max(1, Math.floor((w + 8) / (chipMin + 8))) : 1;
+  const per = strip && !s.orders.some((order) => order.dishes) ? Math.max(1, Math.floor((w + 8) / (chipMin + 8))) : 1;
   const cw = strip ? (w - 8 * (per - 1)) / per : w;
   const chips = s.orders.map((o, i) => () => {
-    const name = dishName(o.family, o.tier);
+    const names = o.dishes?.map((d) => `${d.served ? "✓" : "○"} ${dishName(d.family, d.tier)}`) ?? [dishName(o.family, o.tier)];
     const exp = o.timeLeft < 100;
-    ui.id(`order-${i}`).widget(T("Order: {name}, value {value}, {n} seconds left", { name, value: o.value, n: Math.ceil(o.timeLeft / 10) }), {
-      role: "image", size: { width: cw, height: 52 },
+    // The value shown is what a serve pays right now: the speed bonus shrinks with the order's timer.
+    const worth = o.value + Math.floor(o.value * 0.5 * Math.max(0, o.timeLeft) / o.maxTime);
+    ui.id(`order-${i}`).widget((o.finish ? T("Order: {name}, finished on the stove, value {value}, {n} seconds left", { name: names.join(" · "), value: worth, n: Math.ceil(o.timeLeft / 10) }) : T("Order: {name}, value {value}, {n} seconds left", { name: names.join(" · "), value: worth, n: Math.ceil(o.timeLeft / 10) })), {
+      role: "image", size: { width: cw, height: o.dishes ? 72 : 52 },
       draw: (q, st) => {
         const k = st.scale;
         const P = ink(st.highContrast);
         draw.roundRect(q.x, q.y, q.width, q.height, 10 * k, P.panel2);
+        // A low timer pulses the card so a failing order is seen before it expires.
+        if (exp && !pr().reducedMotion) draw.roundRect(q.x, q.y, q.width, q.height, 10 * k, Math.sin(frame().time * 9) > 0 ? "#ff4d4d44" : "#ff4d4d11");
         draw.roundRect(q.x, q.y, 4 * k, q.height, 2 * k, exp ? P.danger : P.accent);
-        const vw = draw.measureText(String(o.value), __l10nDrawOptions({ size: 16 * k })).width;
-        draw.text(name, q.x + 14 * k, q.y + 8 * k, __l10nDrawOptions({ size: 16 * k, weight: "700", color: P.text, clip: { x: q.x, y: q.y, width: q.width - vw - 20 * k, height: q.height } }));
-        draw.text(String(o.value), q.x + q.width - 10 * k, q.y + 8 * k, __l10nDrawOptions({ size: 16 * k, color: P.accent, align: "end" }));
+        const vw = draw.measureText(String(worth), __l10nDrawOptions({ size: 16 * k })).width;
+        names.forEach((name, j) => draw.text(name, q.x + 14 * k, q.y + (8 + 23 * j) * k, __l10nDrawOptions({
+          // A long dish name shrinks to fit beside the payout instead of being cut off.
+          size: Math.max(8 * k, 16 * k * Math.min(1, (q.width - vw - 28 * k) / Math.max(1, draw.measureText(name, __l10nDrawOptions({ size: 16 * k, weight: "700" })).width))), weight: "700", color: o.dishes?.[j]?.served ? P.accent2 : P.text,
+          clip: { x: q.x, y: q.y, width: q.width - vw - 10 * k, height: q.height },
+        })));
+        if (!o.dishes) draw.text(regularOf(o), q.x + 14 * k, q.y + 26 * k, __l10nDrawOptions({ size: 11 * k, color: P.muted, clip: { x: q.x, y: q.y, width: q.width - 10 * k, height: q.height } }));
+        if (o.finish) draw.text("♨", q.x + q.width - 10 * k, q.y + 26 * k, __l10nDrawOptions({ size: 12 * k, color: P.accent2, align: "end" }));
+        draw.text(String(worth), q.x + q.width - 10 * k, q.y + 8 * k, __l10nDrawOptions({ size: 16 * k, color: P.accent, align: "end" }));
         const bx = q.x + 14 * k, bw = q.width - 24 * k, by = q.y + q.height - 14 * k;
         draw.roundRect(bx, by, bw, 6 * k, 3 * k, "#00000055");
         const f = Math.max(0, o.timeLeft / o.maxTime);
@@ -510,6 +572,7 @@ function ordersRail(w: number, strip: boolean): void {
 function actionButtons(): Btn[] {
   return [
     { id: "btn-serve", text: T("Serve"), style: ["primary"], disabled: !canServe(), act: serve },
+    ...(app.round?.level.stove ? [{ id: "btn-cook", text: T("Cook"), disabled: !canCook(), act: cook }] : []),
     { id: "btn-trash", text: T("Discard"), disabled: !hasSelection(), act: discard },
     { id: "btn-undo", text: T("Undo"), disabled: !canUndo(), act: undo },
     { id: "btn-hint", text: T("Hint"), act: hint },
@@ -517,7 +580,7 @@ function actionButtons(): Btn[] {
 }
 function actionsRail(w: number, row: boolean): void {
   para(T("Actions").toLocaleUpperCase(), w, "rail-title");
-  if (row) menu("action-tray", actionButtons(), w, 4, 8);
+  if (row) menu("action-tray", actionButtons(), w, app.round?.level.stove ? 3 : 4, 8);
   else menu("action-tray", actionButtons(), w, 1, 8);
   if (app.explained) para(T(app.explained), w, "muted", "action-explain");
 }
@@ -582,9 +645,9 @@ function playScreen(L: Layout): void {
   board(x0, y0, x1 - x0, y1 - y0, L);
 }
 
-const GLYPHS: Record<string, string> = { grain: "▬", garden: "●", dairy: "▮", ember: "▲" };
-const FAM_CSS: Record<string, string> = { grain: "#d9b36a", garden: "#6fbf5a", dairy: "#f2ead2", ember: "#d96a4a" };
-const FAM_CSS_CB: Record<string, string> = { grain: "#ddcc77", garden: "#44aa99", dairy: "#f2f2f2", ember: "#cc6677" };
+const GLYPHS: Record<string, string> = { grain: "▬", garden: "●", dairy: "▮", ember: "▲", sweet: "◆" };
+const FAM_CSS: Record<string, string> = { grain: "#d9b36a", garden: "#6fbf5a", dairy: "#f2ead2", ember: "#d96a4a", sweet: "#e48ab8" };
+const FAM_CSS_CB: Record<string, string> = { grain: "#ddcc77", garden: "#44aa99", dairy: "#f2f2f2", ember: "#cc6677", sweet: "#aa4499" };
 /** The cell grid over the kitchen (the browser build's #board-dom): a labelled button per cell. */
 function board(x: number, y: number, w: number, h: number, L: Layout): void {
   const r = app.round!;
@@ -607,9 +670,10 @@ function board(x: number, y: number, w: number, h: number, L: Layout): void {
       for (let i = 0; i < cols * rows; i++) {
         const c = st.board[i] as Cell | null;
         const label = !c ? T("Empty cell {n}", { n: i + 1 })
+          : c.kind === "stove" ? T("Stove, cell {n}. Select a dish of tier 3 or higher, then activate to finish it.", { n: i + 1 })
           : c.kind === "gen" ? T("{family} station, cell {n}. Activate to generate.", { family: familyName(c.family), n: i + 1 })
             : T("{item}, cell {n}", { item: itemLabel(c), n: i + 1 });
-        const match = !!c && c.kind === "item" && st.orders.some((o) => o.family === c.family && o.tier === c.tier);
+        const match = !!c && c.kind === "item" && st.orders.some((o) => orderNeedsDish(o, c));
         const res = ui.id(`cell-${i}`).widget(label, {
           role: "button", size: { width: cell, height: cell },
           draw: (q, s) => drawCell(q, s, c, i === r.selected, hints.has(i), match, famColors),
@@ -625,11 +689,11 @@ function drawCell(q: ui.Rect, s: ui.WidgetState, c: Cell | null, selected: boole
   const P = ink(s.highContrast);
   const rad = 10 * k;
   if (c) {
-    const bg = c.kind === "gen" ? "#ffffff14" : match ? "#2f6b3f88" : "#00000070";
+    const bg = c.kind === "gen" || c.kind === "stove" ? "#ffffff14" : match ? "#2f6b3f88" : "#00000070";
     draw.roundRect(q.x, q.y, q.width, q.height, rad, bg);
   }
-  const col = c ? fam[c.family] ?? "#888888" : "#888888";
-  if (c?.kind === "gen") draw.strokeRoundRect(q.x, q.y, q.width, q.height, rad, col, 2 * k);
+  const col = c ? (c.kind === "stove" ? "#ff9a4a" : fam[c.family] ?? "#888888") : "#888888";
+  if (c?.kind === "gen" || c?.kind === "stove") draw.strokeRoundRect(q.x, q.y, q.width, q.height, rad, col, 2 * k);
   else draw.strokeRoundRect(q.x, q.y, q.width, q.height, rad, "#ffffff22", k);
   if (c?.kind === "item") {
     // The family colour along the cell's bottom edge (inset 0 -3px).
@@ -639,11 +703,12 @@ function drawCell(q: ui.Rect, s: ui.WidgetState, c: Cell | null, selected: boole
   else if (hinted) draw.strokeRoundRect(q.x - 1 * k, q.y - 1 * k, q.width + 2 * k, q.height + 2 * k, rad, P.accent2, 3 * k);
   if (!c) return;
   const shadow = { color: "#000000", x: 0, y: k };
-  const lines: { text: string; size: number; color: string }[] = [{ text: GLYPHS[c.family] ?? "?", size: 18.4, color: P.text }];
-  if (c.kind === "gen") lines.push({ text: T("{family} station", { family: familyName(c.family) }), size: 11.5, color: P.text });
+  const lines: { text: string; size: number; color: string }[] = [{ text: c.kind === "stove" ? "♨" : GLYPHS[c.family] ?? "?", size: 18.4, color: P.text }];
+  if (c.kind === "stove") lines.push({ text: T("Stove"), size: 11.5, color: P.text });
+  else if (c.kind === "gen") lines.push({ text: T("{family} station", { family: familyName(c.family) }), size: 11.5, color: P.text });
   else {
     lines.push({ text: dishName(c.family, c.tier!), size: 11.5, color: P.text });
-    lines.push({ text: "T" + c.tier, size: 10, color: P.muted });
+    lines.push({ text: "T" + c.tier + (c.cooked ? " ♨" : ""), size: 10, color: c.cooked ? P.accent2 : P.muted });
   }
   const ts = s.highContrast ? 1 : 1;
   const maxW = q.width - 4 * k;
@@ -687,7 +752,8 @@ function overlays(L: Layout): void {
       para(ends[result.reason] ? T(ends[result.reason]!) : result.reason, iw, "muted", "results-reason");
       const rows: [string, number][] = [
         [N("Orders served"), result.components.orders], [N("Streak bonuses"), result.components.streaks],
-        [N("Board efficiency"), result.components.efficiency], [N("Dishes served"), result.fulfilled],
+        [N("Board efficiency"), result.components.efficiency],
+        [result.levelId === "ch-pairs" ? N("Orders") : N("Dishes served"), result.fulfilled],
         [N("Best streak"), result.bestStreak], [N("Invalid actions"), result.invalidActions],
       ];
       const bw = Math.min(iw, 360);

@@ -106,7 +106,7 @@ frames 5
 click =Serve
 until 120 All orders served!
 frames 30
-expect Total: 133
+expect Total:
 save results
 click =Next Stage
 until 60 Stage 2

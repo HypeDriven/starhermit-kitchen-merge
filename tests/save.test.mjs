@@ -3,7 +3,7 @@
 // and writes it through the localStorage keys native/platform.ts maps onto it.
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { mergeDocs, parseDoc, LS_PREFIX, DOC_KEYS } from '../js/save.js';
+import { mergeDocs, parseDoc, recordRecipe, recipeKey, LS_PREFIX, DOC_KEYS } from '../js/save.js';
 
 // The browser build's cloud slot: the SDK's saveJSON of its buildSaveDoc() (js/platform.js).
 const OLD = JSON.stringify({
@@ -47,6 +47,31 @@ test('mergeDocs keeps the better side of every progress field and this device\'s
   assert.deepEqual(mergeDocs(null, { progress: { journeyStage: 1 } }).progress.journeyStage, 1);
 });
 
+test('the recipe book fills once per dish, reads empty on old saves and merges keeping the earliest time', () => {
+  const old = parseDoc(OLD).progress;
+  assert.equal(old.recipes, undefined, 'the old save has no recipe book');
+  assert.equal(recordRecipe(old, 'grain', 2, '2026-12-01T00:00:00Z'), true);
+  assert.equal(recordRecipe(old, 'grain', 2, '2026-12-02T00:00:00Z'), false);
+  assert.deepEqual(old.recipes, { [recipeKey('grain', 2)]: '2026-12-01T00:00:00Z' });
+  assert.equal(old.journeyStage, 5, 'other progress untouched');
+  const m = mergeDocs(
+    { progress: { recipes: { 'grain:2': '2026-12-03', 'dairy:1': '2026-12-03' } }, scores: {} },
+    { progress: { recipes: { 'grain:2': '2026-12-01', 'ember:5': '2026-12-04' } }, scores: {} },
+  );
+  assert.deepEqual(m.progress.recipes, { 'grain:2': '2026-12-01', 'dairy:1': '2026-12-03', 'ember:5': '2026-12-04' });
+  assert.deepEqual(mergeDocs(parseDoc(OLD), null).progress.recipes, {});
+});
+
+test('the dining room and the kitchens merge keeping the larger count, every placed fitting and the best stars', () => {
+  const m = mergeDocs(
+    { progress: { room: { served: 7, placed: { chair: true } }, kitchens: { 'kt-cart': 1 } }, scores: {} },
+    { progress: { room: { served: 12, placed: { lamp: true } }, kitchens: { 'kt-cart': 3, 'kt-galley': 1 } }, scores: {} },
+  );
+  assert.deepEqual(m.progress.room, { served: 12, placed: { chair: true, lamp: true } });
+  assert.deepEqual(m.progress.kitchens, { 'kt-cart': 3, 'kt-galley': 1 });
+  assert.deepEqual(mergeDocs(parseDoc(OLD), null).progress.room, { served: 0, placed: {} }, 'an old save opens an empty room');
+});
+
 test('score tables merge without duplicates, best first, capped at 20', () => {
   const rows = (n, base) => Array.from({ length: n }, (_, i) => ({ score: base + i, sessionId: 's' + (base + i) }));
   const m = mergeDocs({ progress: {}, scores: { a: rows(15, 0) } }, { progress: {}, scores: { a: rows(15, 10) } });
@@ -62,6 +87,7 @@ test('the store reads and writes the document through localStorage keys', async 
   for (const k of DOC_KEYS) mem.set(LS_PREFIX + k, JSON.stringify(parseDoc(OLD)[k]));
   assert.equal(store.getProgress().journeyStage, 5);
   assert.equal(store.getSettings().theme, 'garden');
+  assert.deepEqual(store.getProgress().recipes, {}, 'a save from before the recipe book opens an empty one');
   store.saveScore('daily-x', { score: 9, sessionId: 'z' });
   assert.equal(JSON.parse(mem.get('kitchen-merge:scores'))['daily-x'][0].score, 9);
 });

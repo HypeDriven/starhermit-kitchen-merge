@@ -20,14 +20,15 @@ import { withLanguageRender as __l10nRender } from "./l10n/menu.ts";
 // Time is the runtime's fixed steps (60 a second): the session's 100 ms tick,
 // the lesson's 0.8 s hand-over and the hint's 3 s run on them, so play scripts
 // replay exactly.
-import { frame, levelSettings, onFixedUpdate, onPreferencesChange, onQuit, onRender, onResume, onStart, onSuspend, onUpdate, preferences, setFixedRate, setTargetFps } from "starhermit:engine";
-import { onAction, onPointerButton, onPointerMove, onTouch, primaryPointer, vibrate } from "starhermit:input";
+import { frame, levelSettings, onFixedUpdate, onPreferencesChange, onQuit, onRender, onResume, onStart, onSuspend, onUpdate, preferences, setFixedRate } from "starhermit:engine";
+import { onAction, onPointerButton, onPointerMove, onTouch, vibrate } from "starhermit:input";
 import * as ui from "starhermit:ui";
 import { requestSignIn } from "starhermit:platform";
 import { clipboard } from "starhermit:engine";
-import { FAMILIES, TICK_MS, hashString } from "../js/rules.js";
-import { ACHIEVEMENTS, CHALLENGES, JOURNEY_LEVELS, TUTORIALS, dailyLevel, practiceLevel } from "../js/content.js";
+import { FAMILIES, TICK_MS, hashString, orderNeedsDish } from "../js/rules.js";
+import { ACHIEVEMENTS, ASK_LINES, CHALLENGES, JOURNEY_LEVELS, KITCHENS, ROOM_ITEMS, THANKS_LINES, TUTORIALS, dailyLevel, practiceLevel, regularFor } from "../js/content.js";
 import { Session, store } from "../js/session.js";
+import { recordRecipe } from "../js/save.js";
 import * as audio from "./audio.ts";
 import { account, N, T } from "./i18n.ts";
 import * as platform from "./platform.ts";
@@ -37,19 +38,22 @@ import { drawScreens } from "./screens.ts";
 import { applyContrast, initStyles } from "./style.ts";
 
 // -- the shapes this client reads ------------------------------------------------------
-export interface Cell { kind: "item" | "gen"; family: string; tier?: number }
-export interface Order { id: number; family: string; tier: number; timeLeft: number; maxTime: number; value: number }
+export interface Cell { kind: "item" | "gen" | "stove"; family: string; tier?: number; cooked?: boolean }
+export interface Order {
+  id: number; family: string; tier: number; timeLeft: number; maxTime: number; value: number;
+  dishes?: { family: string; tier: number; served: boolean }[]; finish?: boolean;
+}
 export interface State {
-  cols: number; rows: number; board: (Cell | null)[]; orders: Order[]; tick: number; phase: string;
+  seed: number; cols: number; rows: number; board: (Cell | null)[]; orders: Order[]; tick: number; phase: string;
   timeLeft: number | null; movesLeft: number | null; ordersTarget: number | null; fulfilled: number;
   score: { orders: number; streaks: number; efficiency: number }; streak: number;
 }
 export interface Level {
   id: string; kind: string; seed: number; cols?: number; rows?: number; families: string[]; theme?: string;
   timeLimit?: number | null; moveLimit?: number | null; ordersTarget?: number | null; stage?: number; mastery?: boolean;
-  par?: number; date?: string; name?: string; blurb?: string; tutorialId?: string; undo?: boolean;
+  par?: number; stove?: boolean; date?: string; name?: string; blurb?: string; tutorialId?: string; undo?: boolean;
 }
-interface RulesEvent { type: string; cell?: number; family?: string; tier?: number; order?: Order; streak?: number; gained?: number; reason?: string }
+interface RulesEvent { type: string; cell?: number; family?: string; tier?: number; order?: Order; dish?: { family: string; tier: number }; streak?: number; gained?: number; reason?: string }
 export interface Result {
   levelId: string; score: number; components: { orders: number; streaks: number; efficiency: number }; fulfilled: number;
   bestStreak: number; invalidActions: number; moves: number; ticks: number; reason: string; sessionId: string;
@@ -61,9 +65,9 @@ interface Sess {
   hint(): { action: { gen?: number; from?: number; to?: number; cell?: number } | null; text: string };
 }
 interface Tutorial { id: string; title: string; brief: string; goal: { kind: string; count: number }; level: Record<string, unknown> }
-export type Mode = "tutorial" | "journey" | "daily" | "practice" | "challenge";
-export type Screen = "title" | "setup" | "play" | "help" | "settings" | "scores" | "list";
-export type ListKind = "learn" | "journey" | "practice" | "challenges";
+export type Mode = "tutorial" | "journey" | "daily" | "practice" | "challenge" | "kitchen";
+export type Screen = "title" | "setup" | "play" | "help" | "settings" | "scores" | "list" | "room";
+export type ListKind = "learn" | "journey" | "practice" | "challenges" | "kitchens";
 export interface Settings { theme: string; colorblind: boolean; leftHanded: boolean; haptics: boolean; [k: string]: unknown }
 
 export interface Round {
@@ -86,7 +90,8 @@ export const app = {
   round: null as Round | null,
   results: null as { result: Result; newAch: string[]; next: boolean } | null,
   lb: null as null | "posting" | platform.Posted,
-  scoresView: "local" as "local" | "global",
+  scoresView: "local" as "local" | "global" | "book",
+  roomNote: null as string | null,
   globalRows: null as platform.Row[] | null,
   toast: null as { text: string; until: number } | null,
   explained: null as string | null,
@@ -102,8 +107,25 @@ export function announce(text: string, assertive = false): void {
 export function toast(text: string, ms = 2600): void { app.toast = { text, until: now() + ms / 1000 }; }
 export const familyName = (f: string): string => T((FAMILIES as Record<string, { name: string }>)[f]!.name);
 export const dishName = (f: string, tier: number): string => T((FAMILIES as Record<string, { tiers: string[] }>)[f]!.tiers[tier - 1]!);
+export function ticketName(order: Order): string {
+  return order.dishes ? order.dishes.map((dish) => dishName(dish.family, dish.tier)).join(" + ") : dishName(order.family, order.tier);
+}
 export function itemLabel(c: Cell): string {
-  return T("{dish} ({family} tier {tier})", { dish: dishName(c.family, c.tier!), family: familyName(c.family), tier: c.tier! });
+  const base = T("{dish} ({family} tier {tier})", { dish: dishName(c.family, c.tier!), family: familyName(c.family), tier: c.tier! });
+  return c.cooked ? T("{dish}, finished", { dish: base }) : base;
+}
+/** A ticket's named regular (derived from the round's seed and the order id) and their lines. */
+export function regularOf(order: Order): string {
+  const r = app.round;
+  return r ? regularFor(r.session.state.seed, order.id).name : "";
+}
+function regularAsk(order: Order): string {
+  const r = regularFor(app.round!.session.state.seed, order.id);
+  return T("{name}: {line}", { name: r.name, line: T(ASK_LINES[r.ask]!, { dish: ticketName(order) }) });
+}
+function regularThanks(order: Order): string {
+  const r = regularFor(app.round!.session.state.seed, order.id);
+  return T("{name}: {line}", { name: r.name, line: T(THANKS_LINES[r.thanks]!) });
 }
 export const PRACTICE_LABELS: Record<string, string> = { relaxed: N("Relaxed"), standard: N("Standard"), intense: N("Intense") };
 export const PRACTICE_SUBS: Record<string, string> = { relaxed: N("No timer, two stations"), standard: N("Five minutes, three stations"), intense: N("Fast orders, all stations") };
@@ -122,6 +144,7 @@ export function levelBlurb(level: Level): string {
   if (level.kind === "daily") return T("Shared seed for everyone today. Highest score wins.");
   if (level.kind === "practice") return T("Unranked. Undo allowed.");
   if (level.kind === "challenge") { const c = (CHALLENGES as { id: string; blurb: string }[]).find((x) => x.id === level.id); return c ? T(c.blurb) : ""; }
+  if (level.kind === "kitchen") { const c = (KITCHENS as { id: string; blurb: string }[]).find((x) => x.id === level.id); return c ? T(c.blurb) : ""; }
   return level.blurb ? T(level.blurb) : "";
 }
 export function objectiveText(level: Level): string {
@@ -169,6 +192,27 @@ export function openSetup(level: Level, mode: Mode): void {
   show("setup", "btn-start");
 }
 export function openList(kind: ListKind): void { app.list = kind; show("list", "list-0"); }
+export function openRoom(): void { app.roomNote = null; show("room", "room-0"); }
+export function kitchenUnlocked(i: number): boolean {
+  if (i === 0) return true;
+  const p = store.getProgress() as { kitchens: Record<string, number> };
+  return (p.kitchens?.[(KITCHENS as { id: string }[])[i - 1]!.id] ?? 0) > 0;
+}
+/** Lifetime served tickets, the fittings they earned, and which are placed. */
+export function roomState(): { served: number; placed: Record<string, boolean> } {
+  const p = store.getProgress() as { room?: { served: number; placed: Record<string, boolean> } };
+  return { served: p.room?.served ?? 0, placed: p.room?.placed ?? {} };
+}
+export function togglePlaced(id: string): void {
+  const p = store.getProgress() as { room: { served: number; placed: Record<string, boolean> } };
+  p.room = p.room ?? { served: 0, placed: {} };
+  const item = (ROOM_ITEMS as { id: string; name: string; at: number }[]).find((x) => x.id === id);
+  if (!item || p.room.served < item.at) return;
+  p.room.placed = { ...p.room.placed, [id]: !p.room.placed[id] };
+  store.saveProgress(p);
+  app.roomNote = p.room.placed[id] ? T("Placed: {name}", { name: T(item.name) }) : T("Put away: {name}", { name: T(item.name) });
+  announce(app.roomNote);
+}
 export function openDaily(): void { openSetup(dailyLevel(platform.todayIso()) as Level, "daily"); }
 export function openScores(): void {
   app.scoresView = "local";
@@ -255,7 +299,7 @@ export function canServe(): boolean {
   const r = app.round;
   if (!r || r.selected == null) return false;
   const c = r.session.state.board[r.selected];
-  return !!c && c.kind === "item" && r.session.state.orders.some((o) => o.family === c.family && o.tier === c.tier);
+  return !!c && c.kind === "item" && r.session.state.orders.some((o) => orderNeedsDish(o, c));
 }
 export function hasSelection(): boolean {
   const r = app.round;
@@ -276,6 +320,11 @@ export function cellAction(i: number): void {
   audio.cue("ack");
   const state = r.session.state;
   const c = state.board[i];
+  if (c && c.kind === "stove") {
+    if (canCook()) cook();
+    else explain(N("Select a dish of tier 3 or higher, then tap the stove."));
+    return;
+  }
   if (c && c.kind === "gen") {
     const res = r.session.command({ kind: "spawn", gen: i });
     if (!res.ok) explain(res.reason);
@@ -285,7 +334,8 @@ export function cellAction(i: number): void {
     if (c && c.kind === "item") { setSelected(i); audio.cue("select"); }
     return;
   }
-  if (r.selected === i) { setSelected(null); return; }
+  // A second tap on a selected dish that a waiting order wants serves it.
+  if (r.selected === i) { if (canServe()) serve(); else setSelected(null); return; }
   const sel = state.board[r.selected];
   if (!sel || sel.kind !== "item") { setSelected(c && c.kind === "item" ? i : null); return; }
   if (c && c.kind === "item") {
@@ -302,9 +352,24 @@ export function serve(): void {
   if (!r || !canAct() || r.selected == null) return;
   const c = r.session.state.board[r.selected];
   if (!c || c.kind !== "item") return;
-  const order = r.session.state.orders.find((o) => o.family === c.family && o.tier === c.tier);
+  const order = r.session.state.orders.find((o) => orderNeedsDish(o, c));
   if (!order) { explain(N("No waiting order matches this dish.")); return; }
   const res = r.session.command({ kind: "submit", cell: r.selected, order: order.id });
+  if (res.ok) setSelected(null);
+  else explain(res.reason);
+}
+/** Finish the selected dish on the stove (levels with a stove). */
+export function canCook(): boolean {
+  const r = app.round;
+  if (!r || r.selected == null || !r.level.stove) return false;
+  const c = r.session.state.board[r.selected];
+  return !!c && c.kind === "item" && !c.cooked && (c.tier ?? 0) >= 3;
+}
+export function cook(): void {
+  const r = app.round;
+  if (!r || !canAct() || r.selected == null) return;
+  if (!canCook()) return;
+  const res = r.session.command({ kind: "cook", cell: r.selected });
   if (res.ok) setSelected(null);
   else explain(res.reason);
 }
@@ -334,8 +399,24 @@ export function hint(): void {
 export function resetCamera(): void { render.resetCamera(); }
 
 // ------------------------------------------------------------------ events
+/** A served dish fills its recipe-book page the first time (the saved progress.recipes). */
+/** A fully served ticket counts toward the dining room; a new fitting is announced. */
+function earnRoom(): void {
+  const p = store.getProgress() as { room: { served: number; placed: Record<string, boolean> } };
+  p.room = p.room ?? { served: 0, placed: {} };
+  p.room.served++;
+  const earned = (ROOM_ITEMS as { id: string; name: string; at: number }[]).find((x) => x.at === p.room.served);
+  if (earned) { p.room.placed[earned.id] = true; toast(T("New for the dining room: {name}", { name: T(earned.name) }), 4000); }
+  store.saveProgress(p);
+}
+function fillRecipe(dish: { family: string; tier: number } | undefined): void {
+  if (!dish) return;
+  const p = store.getProgress() as { recipes: Record<string, string> };
+  if (recordRecipe(p, dish.family, dish.tier, new Date(platform.nowMs()).toISOString())) store.saveProgress(p);
+}
 function onGameEvent(e: RulesEvent, _state: State): void {
   const r = app.round;
+  if (e.type === "submit" || e.type === "serve-dish") fillRecipe(e.dish);
   switch (e.type) {
     case "spawn":
       audio.cue("spawn");
@@ -348,14 +429,31 @@ function onGameEvent(e: RulesEvent, _state: State): void {
       if (e.tier! >= 5) unlock("merge_master");
       announce(T("Merged into {dish}", { dish: dishName(e.family!, e.tier!) }));
       break;
+    case "cook":
+      audio.cue("merge");
+      render.burst(e.cell!, 0xff9a4a, 14);
+      announce(T("Finished {dish} on the stove", { dish: dishName(e.family!, e.tier!) }));
+      break;
+    case "serve-dish": {
+      const ticket = e.order!;
+      const remaining = ticket.dishes!.find((dish) => !dish.served)!;
+      audio.cue("submit");
+      render.burst(e.cell!, 0x8affc0, 12);
+      announce(T("Order: {name}, value {value}, {n} seconds left", {
+        name: dishName(remaining.family, remaining.tier), value: ticket.value, n: Math.ceil(ticket.timeLeft / 10),
+      }));
+      break;
+    }
     case "submit":
       audio.cue(e.streak! >= 3 ? "streak" : "submit");
       render.burst(e.cell!, 0x8affc0, 20);
       render.shake(0.08);
       announce(e.streak! > 1
-        ? T("Served {dish} for {points} points, streak {streak}", { dish: dishName(e.order!.family, e.order!.tier), points: e.gained!, streak: e.streak! })
-        : T("Served {dish} for {points} points", { dish: dishName(e.order!.family, e.order!.tier), points: e.gained! }));
+        ? T("Served {dish} for {points} points, streak {streak}", { dish: ticketName(e.order!), points: e.gained!, streak: e.streak! })
+        : T("Served {dish} for {points} points", { dish: ticketName(e.order!), points: e.gained! }));
       unlock("first_service");
+      earnRoom();
+      if (app.round && app.mode !== "tutorial") toast(regularThanks(e.order!), 2400);
       if (e.streak! >= 5) unlock("hot_streak");
       haptic(20);
       break;
@@ -363,10 +461,13 @@ function onGameEvent(e: RulesEvent, _state: State): void {
     case "expire":
       audio.cue("expire");
       announce(T("An order expired."), true);
+      toast(T("An order expired."), 2000);
+      render.shake(0.12);
       break;
     case "new-order":
       audio.cue("arrive");
-      announce(T("New order: {dish}", { dish: dishName(e.order!.family, e.order!.tier) }));
+      announce(T("New order: {dish}", { dish: ticketName(e.order!) }));
+      if (app.round && app.mode !== "tutorial") toast(regularAsk(e.order!), 2600);
       break;
     case "end":
       audio.cue(e.reason === "orders-complete" ? "win" : "lose");
@@ -411,6 +512,10 @@ function showResults(result: Result): void {
       store.saveProgress(p);
     }
     next = stage < 40;
+  } else if (mode === "kitchen") {
+    const stars = result.score >= level.par! ? 3 : result.score >= level.par! * 0.6 ? 2 : result.reason === "orders-complete" ? 1 : 0;
+    const k = ((p as { kitchens?: Record<string, number> }).kitchens ??= {});
+    if (stars > (k[level.id] ?? 0)) { k[level.id] = stars; store.saveProgress(p); }
   }
   store.saveScore(level.id, {
     score: result.score, fulfilled: result.fulfilled, invalidActions: result.invalidActions,
@@ -428,7 +533,7 @@ function showResults(result: Result): void {
 /** Signed in: a finished journey, daily or challenge round (not practice or lessons) goes to the high-score board. */
 function postToLeaderboard(total: number, mode: Mode | null): void {
   app.lb = null;
-  if (!platform.signedIn() || !mode || !["journey", "daily", "challenge"].includes(mode)) return;
+  if (!platform.signedIn() || !mode || !["journey", "daily", "challenge", "kitchen"].includes(mode)) return;
   app.lb = "posting";
   const results = app.results;
   void platform.postLeaderboard(total).then((p) => { if (app.results === results) app.lb = p; });
@@ -664,21 +769,9 @@ onFixedUpdate(() => {
 });
 
 let frameDt = 0;
-/** The game's frame cap (host API 1.49 setTargetFps, set only on a change): 30 on the title (the
- * kitchen draws only on the play screen) and on phone levels (levelIndex <= 3) under a finger,
- * where steady 33 ms frames beat 33/50 ms jitter; none otherwise. The engine sets it aside while
- * its menus are open, and the player's frame-rate limit still applies. */
-let frameCap = -1;
-function capFrames(): void {
-  const cap = app.screen === "title" || (frame().levelIndex <= 3 && primaryPointer() === "coarse") ? 30 : 0;
-  if (cap === frameCap) return;
-  frameCap = cap;
-  setTargetFps(cap || null);
-}
 onUpdate((dt) => {
   frameDt = dt;
   applyLook();
-  capFrames();
   audio.update();
   applyContrast(ui.preferences().highContrast);
   if (app.toast && app.toast.until < now()) app.toast = null;

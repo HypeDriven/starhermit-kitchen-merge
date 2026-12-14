@@ -9,14 +9,14 @@ behaviour; anything the design wants but the code does not yet do is collected i
 ## 1. Overview
 
 **Pitch.** Run a miniature open kitchen: tap stations to grow ingredients, merge pairs
-up a five-tier chain, and serve the finished dish to a ticket before its timer burns out.
+up a five- or six-tier chain, and serve the finished dish to a ticket before its timer burns out.
 
 | | |
 |---|---|
 | Genre | Single-player merge/service puzzle with real-time order timers |
 | Players | 1, plus asynchronous comparison (local records; the StarHermit `high-score` board when signed in) |
 | Session length | 90 s (a Challenge) to ~5 min (Daily); Journey stages run 3–4.5 min |
-| Platforms | StarHermit engine 1.55.0 script game (host API 1.55, `engine.minor=55`): natively in the StarHermit client, in desktop and mobile browsers through the engine's web runtime; portrait and landscape |
+| Platforms | StarHermit engine 1.62.0 script game (host API 1.62, `engine.minor=62`): natively in the StarHermit client, in desktop and mobile browsers through the engine's web runtime; portrait and landscape |
 | Rendering | The kitchen on `starhermit:scene` behind a grid of labelled cell widgets (`starhermit:ui`) that is the single interaction and accessibility surface |
 | Simulation | Fixed 100 ms tick on the runtime's 60 Hz fixed steps, seeded PRNG, serializable state, replayable command log |
 
@@ -24,7 +24,7 @@ up a five-tier chain, and serve the finished dish to a ticket before its timer b
 
 | Path | Responsibility |
 |---|---|
-| `starhermit.txt` | Manifest: name, owner, `server=score-script.js`, cover, `launch=index.html`, `engine.entry=native/main.ts`, `engine.version=1.55.0`, `engine.minor=55`, capabilities (platform, storage, clipboard), `control.*` and `engine.gamepad.*` defaults. |
+| `starhermit.txt` | Manifest: name, owner, `server=score-script.js`, cover, `launch=index.html`, `engine.entry=native/main.ts`, `engine.version=1.62.0`, `engine.minor=62`, capabilities (platform, storage, clipboard), `control.*` and `engine.gamepad.*` defaults. |
 | `index.html`, `starhermit-files.json` | The engine's web loader and file index, written by `npm run package` (`starhermit package --web .`); never edited by hand. |
 | `native/main.ts` | Entry module: screen flow, rounds on the fixed steps, the selection model, drags, rule events → sound/announcements/effects, lessons, progression, achievements, results, leaderboard posting, lifecycle. |
 | `native/screens.ts` | Every screen and dialog as `starhermit:ui`: title, list picker, setup, play (HUD, Orders and Actions rails, the cell grid), pause and results dialogs, How to Play, Settings, Scores, toast. |
@@ -34,7 +34,7 @@ up a five-tier chain, and serve the finished dish to a ticket before its timer b
 | `native/quality.ts` | The four presets and their budgets per graphics level. |
 | `native/i18n.ts`, `native/style.ts` | Locale from the runtime's interface language; the converted style sheet, theme and high-contrast tokens. |
 | `js/rules.js` | Pure rules engine — RNG, families, board, legal actions, `applyCommand`, `advance`, scoring, replay envelope. |
-| `js/content.js` | Versioned content: themes, 3 tutorials, 40 Journey stages, daily generator, practice difficulties, 4 challenges, achievements, validators. |
+| `js/content.js` | Versioned content: themes, 3 tutorials, 40 Journey stages, daily generator, practice difficulties, 5 challenges, 3 kitchens, regulars, dining-room fittings, achievements, validators. |
 | `js/session.js` | Round controller: `tick()` per 100 ms step, undo stack, replay recording, the `store` over `localStorage` keys. |
 | `js/save.js` | The save document (`parseDoc`) and the two-device merge (`mergeDocs`). |
 | `assets/strings.json` | The per-locale tables keyed by the US-English text, read by the engine's `strings`; account lines are its `starhermit.*`. |
@@ -117,13 +117,14 @@ commands; `native/main.ts` never mutates state directly.
 
 `createGame(level, seedOverride)` builds `board` as a flat array of `cols × rows`
 (default 6×6; the Narrow Counter challenge is 4×5). Each cell is `null`, a **station**
-`{kind:'gen', family}` or an **item** `{kind:'item', family, tier}`.
+`{kind:'gen', family}`, the **stove** `{kind:'stove'}` (levels with `stove: true`; at top-row
+column `floor(cols/2)`) or an **item** `{kind:'item', family, tier, cooked?}`.
 
 Stations are placed on the bottom row at `col = min(floor(((i*2+1)*cols)/(fams*2)), cols-1)`,
 one per enabled family, which keeps them distinct whenever `cols >= families` — a property
 the first unit test pins for 6×6 and 4×5 with four families.
 
-Four families, five tiers each, with a base order value (`FAMILIES`):
+The larder: four core families of five tiers (`CORE_FAMILIES`, the home counter's) and the sweets, a chain of six that only the kitchens stock, each with a base order value (`FAMILIES`; `maxTierOf(family)` is a chain's top tier):
 
 | Family | Tier 1 → 5 | Base | Silhouette (`familyGeometry`) | Colour / CVD colour |
 |---|---|---|---|---|
@@ -131,13 +132,24 @@ Four families, five tiers each, with a base order value (`FAMILIES`):
 | Garden | Leaf, Chopped Veg, Garden Salad, Roast Platter, Feast Bowl | 12 | icosahedron | `#6fbf5a` / `#117733` |
 | Dairy | Milk Jug, Curds, Soft Cheese, Aged Wheel, Golden Fondue | 14 | tapered cylinder | `#f2ead2` / `#f2f2f2` |
 | Ember | Skewer, Sear, Grill Plate, Smoke Roast, Fire Banquet | 16 | cone | `#d96a4a` / `#cc6677` |
+| Sweet | Berry, Jam, Tartlet, Layer Cake, Dessert Tower, Showpiece Cake | 18 | diamond (a tilted cube) | `#e48ab8` / `#aa4499` |
 
 ### 4.2 Orders
 
 At most **3** orders are on the rail (`MAX_ORDERS`). `spawnOrder` draws family uniformly
-from the level's families and tier uniformly from `1..min(level.orderMaxTier, 5)`, then
+from the level's families and tier uniformly from `1..min(level.orderMaxTier, top tier)` (top tier 5, or the chain's own when `orderMaxTier` is 6), then
 sets `value = base × tier²` and a 450-tick (45 s) timer. A served order schedules a
-replacement in 30 ticks; an expired one in 40 ticks.
+replacement in 30 ticks; an expired one in 15 ticks (the expiry resets the streak, toasts "An order expired." and shakes the kitchen). When a serve or expiry leaves fewer orders open than the level's `openOrders` (two came due together) and no replacement is scheduled, one is scheduled in 12 ticks, so the counter refills quickly. A level may set `startItems` (tier-1 ingredients placed at random on the opening board, drawn from the rules stream after the opening orders): Speed Service opens with 5, the Street Cart with 4 and Journey stages from 3 on with 3. A level may set `orderTime` (ticks) to shorten every order's timer: Speed Service uses 250 (25 s) and orders up to tier 3. Journey stages from 3 on open with three orders.
+
+**The finishing stove.** On a `stove` level an order from `FINISH_TIER` (3) up has `finish: true`: its dish
+must be set on the stove before it is served, and it pays half again (`floor(value × 1.5)`). A cooked item
+(`cooked: true`) satisfies only finish orders (`orderNeedsDish` compares `!!order.finish` with `!!item.cooked`)
+and no longer merges. Levels without a stove have no such field, so their state hashes and replays are unchanged.
+
+**Named regulars.** Who a ticket is for comes from `regularFor(seed, orderId)` (`js/content.js`: one of eight
+names, an ask line and a thanks line, from a hash — never from the rules stream and never stored in the state).
+The order chip shows the name; a new order toasts the regular's ask and a finished ticket their thanks
+(lessons stay anonymous).
 
 ### 4.3 Legal actions
 
@@ -147,13 +159,20 @@ all consume it — there is no second copy of the rules.
 | Action | Legal when | Effect |
 |---|---|---|
 | `spawn {gen}` | cell is a station **and** at least one cell is empty | places a tier-1 item of that family on a uniformly random empty cell (`rules` stream) |
-| `merge {from,to}` | both are items, same family, same tier, `tier < 5`, `from ≠ to` | `to` becomes tier+1, `from` clears |
+| `merge {from,to}` | both are uncooked items, same family, same tier, below the chain's top tier, `from ≠ to` | `to` becomes tier+1, `from` clears |
 | `submit {cell,order}` | item family and tier both equal a waiting order's | order leaves the rail, cell clears, score awarded |
+| `cook {cell}` | a stove is on the board, the cell holds an uncooked item of tier ≥ 3 | the item becomes `cooked` (one move; no score change) |
 | `trash {cell}` | cell holds an item | cell clears (no score change) |
 
 Illegal commands never mutate the board: `applyCommand` increments `invalidActions`,
 returns `explainInvalid`'s specific sentence ("Different ingredient families cannot merge."),
 and the UI shows it in `#action-explain`, announces it assertively, and plays `invalid`.
+
+**Round HUD.** Under the objective the HUD names the stage or mode (not in lessons). Order names shrink to fit beside the payout on narrow chips. A chip with under 10 s left pulses red (unless Reduce motion is on) before the order expires.
+
+**Speed bonus on the chip.** An order chip shows what a serve pays now (`value + speed`), so the number shrinks as its timer runs down.
+
+**Tap to serve.** Tapping an already selected dish that a waiting order wants serves it, the same as the Serve button.
 
 ### 4.4 Resolution order
 
@@ -168,9 +187,11 @@ and the UI shows it in `#action-explain`, announces it assertively, and plays `i
 ### 4.5 Scoring
 
 ```
-orders     += value                       where value = FAMILIES[family].base × tier²
-streaks    += (streak - 1) × floor(value × 0.2)
-efficiency  = round(emptyCells / totalCells × 100)   -- computed once, at endGame
+orders     += 2 × newTier                 per merge
+orders     += value + speed               where value = FAMILIES[family].base × tier²
+                                          speed = floor(value × 0.5 × timeLeft / maxTime)  (a quick serve pays up to half again)
+streaks    += min(streak - 1, 4) × floor(value × 0.2)   (value is the base value; the chain pays up to ×5)
+efficiency  = round(emptyCells / totalCells × 100)   -- computed once, at endGame; 0 when nothing was served
 total       = orders + streaks + efficiency
 ```
 
@@ -182,7 +203,7 @@ expired order resets it to 0.
 later: `10 × 4 = 40`, streak 2, bonus `1 × floor(40 × 0.2) = 8` → 48. Serve a Sprout ten
 seconds after that: `10`, streak resets to 1, no bonus. The target is met, so `endGame`
 fires with 32 of 36 cells empty → efficiency `round(0.888 × 100) = 89`. Total
-`= 140 + 8 + 89 = 237`.
+`= 140 + 8 + 89 = 237`, before the speed bonus each serve adds from the time left on its order.
 
 ### 4.6 Terminal states and tie-breaks
 
@@ -227,11 +248,28 @@ text; there is no hint budget or penalty.
 | **Journey mastery** (every 8th stage) | 6×6, all unlocked families | 40 + 8×families moves | no | Move-limited, `ordersTarget = 5 + families`, 3 opening orders |
 | **Daily** | 6×6, 2–4 families by day | 240 s | **yes** | One immutable UTC seed for everyone; submitted with its replay envelope |
 | **Practice** — relaxed / standard / intense | 6×6, 2 / 3 / 4 families | none / 300 s / 210 s | no | Undo enabled; seed re-rolls daily |
-| **Challenges** (4) | see below | varies | no | Fixed seeds from the challenge id |
+| **Challenges** (5) | see below | varies | no | Fixed seeds from the challenge id |
+| **Kitchens** (3) | 5×5 / 6×5 / 6×6 with a stove and the sweets | 300–420 s, 6–10 orders | no | Street Cart is open; each next kitchen opens once the previous one is served; 1–3 stars vs. its `par` |
 
-Challenges: *Speed Service* (90 s, Grain+Garden, tier ≤ 2, Midnight theme), *Thirty Moves*
+Challenges: *Speed Service* (90 s, Grain+Garden, tier ≤ 3, 25 s orders, Midnight theme), *Thirty Moves*
 (30 moves, Grain+Dairy, Sunrise), *Narrow Counter* (4×5 board, all four stations, 240 s,
-Coastal), *Gourmet Rush* (300 s, Ember+Dairy, orders up to tier 5, Garden).
+Coastal), *Gourmet Rush* (300 s, Ember+Dairy, orders up to tier 5, Garden), and
+*Two-Dish Tickets* (120 s, Grain+Garden, two pairs). Each paired ticket has one
+shared timer. Its first delivery marks that dish complete, and the second
+delivery clears the ticket and earns the combined value.
+
+**Kitchens** (`KITCHENS`): *Street Cart* (5×5, Grain+Sweet, orders to tier 4, 6 orders, 300 s, par 900,
+Sunrise), *Seaside Galley* (6×5, Garden+Dairy+Sweet, tier 5, 8 orders, 360 s, par 1500, Coastal) and *Night
+Market* (6×6, all five stations, tier 6, 10 orders, 420 s, par 2600, Midnight). Each has its own stations,
+a stove and its own seed; stars are saved in `progress.kitchens[id]` (the better of both devices on a merge).
+
+**Dining room.** Every fully served ticket adds one to `progress.room.served` (a lifetime count, the larger
+side on a merge). `ROOM_ITEMS` fittings (oak chairs at 1, lamp 5, tablecloth 12, plant 25, rug 40, chalkboard menu 60,
+stools 90, string lights 130) are earned at those counts, placed at once with a toast, and can be put away or
+placed again from the Dining Room screen (`progress.room.placed`).
+
+**Recipe book.** Serving a dish for the first time fills its page (`progress.recipes["family:tier"]`);
+Scores › Dishes served lists every chain's tiers (26 pages), Locked until served.
 
 **Difficulty curve** (`journeyLevel`): families grow one per six stages (1→4), maximum
 ordered tier grows one per eight stages (1→4), the time limit rises from 180 s to a 270 s
@@ -283,9 +321,10 @@ burst and (merge and submit) a small camera shake. Serving vibrates 20 ms when h
 ## 7. Screens and UI flow
 
 ```
-title ─┬─► list (Learn | Journey | Practice | Challenges) ─► setup ─► play ─┬─► [pause] ─► settings / help / leave
+title ─┬─► list (Learn | Journey | Practice | Challenges | Kitchens) ─► setup ─► play ─┬─► [pause] ─► settings / help / leave
        ├─► setup (Play → next Journey stage; Daily Challenge)               └─► [results] ─► retry | next stage | title
-       ├─► scores (local | global)
+       ├─► scores (local | global | dishes served)
+       ├─► room (Dining Room)
        ├─► help
        └─► settings
 ```
@@ -402,7 +441,7 @@ start once the mixer runs (in browsers after the first press); a clip still load
 
 ## 10. Localization
 
-**Languages:** en-US, en-GB, es-419, es-ES, de-DE, fr-FR, fr-CA, pt-BR, it-IT.
+**Languages:** en-US, en-GB, es-419, es-ES, de-DE, fr-FR, fr-CA, pt-BR, it-IT, and every other locale in `assets/strings.json` (52 in all).
 
 The language is the runtime's interface language (`preferences().language`: the player's
 choice in Options › Language, else the account's preferred language or the device's), read through
@@ -499,7 +538,7 @@ follow the graphics level; the kitchen is drawn only on the play screen.
 
 `npm test` = `test:unit` + `test:native`:
 
-- `tests/rules.test.js` — 16 rules checks (station placement, orders, spawn/merge/submit
+- `tests/rules.test.js` — 22 rules checks (including the stove, the six-tier sweets and regulars) (station placement, orders, spawn/merge/submit
   legality and scoring, terminals, expiry, serialization, deterministic replay, tamper and
   duplicate rejection, fuzz, a random full game).
 - `tests/session.test.mjs` — the clock advances only on `tick()` while started and unpaused,
@@ -509,16 +548,16 @@ follow the graphics level; the kitchen is drawn only on the play screen.
 - `tests/i18n.test.mjs` — every key (from `tests/i18n-keys.mjs`: `T`/`N` calls in `js/` and
   `native/`, content display fields, rule refusals and hints) in all locales with matching
   placeholders, no stray keys.
-- `tests/validate-content.js` — all 48 content entries valid, reachable and soft-lock free.
+- `tests/validate-content.js` — all 55 content entries valid, reachable and soft-lock free.
 - `tests/native.mjs` — the web index matches the files (`npm run package` ran last), `tsc`
   (no `skipLibCheck`), `starhermit check .` with zero warnings, and every `tests/native/*.play`
   as a signed-out `--render-check`:
   `learn-journey.play` (the three lessons through Play, then Journey stage 1 to "All orders
   served!", Next Stage, the journey pill), `challenge-moves.play` (Thirty Moves played out to
-  "Out of moves" with merges, serves and a discard), `practice.play` (station taps, Undo, Hint,
+  "Out of moves" with merges, serves and a discard), `kitchens-room.play` (a refused stove tap, a plate cooked and served in the Street Cart, the Dining Room's first fitting, the Kitchens list), `recipe-book.play` (a ticket's two dishes fill their pages), `two-dish-tickets-phone.play` (two tickets by touch), `practice.play` (station taps, Undo, Hint,
   pause → Settings → back, How to Play, Leave Round), `screens.play` (How to Play, Settings with
   Open Options, Scores local and global, the Daily set-up, the Journey list).
-  `npm run plays` regenerates the first two from the rules (tools/gen-plays.mjs).
+  `npm run plays` regenerates the rule-dependent ones from the rules (tools/gen-plays.mjs).
 - `npm run test:browser` (`tools/browser-play.mjs`) — the packaged loader in Chrome on the GPU at
   1366 × 768, a 390 × 844 phone and an 844 × 390 phone held sideways (DPR 3): title, Play →
   Learn, Lesson 1, the station activated twice by keys (desktop) or taps (phones), back to the
@@ -575,20 +614,20 @@ The string tables include complete regional variants for `fr-BE`, `de-BE`, `en-S
 
 <!-- regional-localization:end -->
 
-## Engine 1.55.0
+## Engine 1.62.0
 
-Browser play uses the StarHermit 1.55.0 web runtime on WebGPU, or WebGL 2 where WebGPU is missing. Automatic ray-traced shadows are enabled on supported Vulkan devices, with mapped-shadow fallbacks elsewhere. Packaging creates block-compressed runtime textures and compressed glTF copies, retaining original image fallbacks.
+Browser play uses the StarHermit 1.62.0 web runtime on WebGPU, or WebGL 2 where WebGPU is missing. Automatic ray-traced shadows are enabled on supported Vulkan devices, with mapped-shadow fallbacks elsewhere. Packaging creates block-compressed runtime textures and compressed glTF copies, retaining original image fallbacks.
 
 The help screen replays through retained native UI while its contents, options, layout and key bindings are unchanged.
 
 Browser rendering uses the engine's asynchronous pipeline creation so newly encountered materials do not stall the page. Native play retains the engine's synchronous pipeline behavior.
 
-**Frame rate (host API 1.55 `setTargetFps`).** The title (the kitchen draws only on the play screen) and, under a finger (`primaryPointer() === "coarse"`), the phone graphics levels (`levelIndex` ≤ 3) cap the game at 30 frames a second, where steady 33 ms frames replace uneven ones; elsewhere there is no game cap. The rules tick on the fixed update, so play is unchanged. The engine sets the cap aside while its menus are open, and the player's Frame rate limit still applies.
+**Frame rate.** StarHermit 1.62 handles render pacing and follows the player's Frame rate limit. The kitchen rules still advance on fixed updates.
 
-**Still scenery (host API 1.55).** The floor disc, the counter and its surround (shelf, pans, window, rail, salt cellar), the board's grout slab and tiles, and each station's wooden base are `movable = false`, so the renderer caches them in shadow maps from the first frame and the scene's sync skips their transforms; a theme, look or grid change builds new meshes. The items, the stations' turning items, the rings, sparks and motes stay movable.
+**Still scenery (host API 1.57).** The floor disc, the counter and its surround (shelf, pans, window, rail, salt cellar), the board's grout slab and tiles, and each station's wooden base are `movable = false`, so the renderer caches them in shadow maps from the first frame and the scene's sync skips their transforms; a theme, look or grid change builds new meshes. The items, the stations' turning items, the rings, sparks and motes stay movable.
 
 Higher graphics tiers use native per-object motion blur for moving pieces and effects. Camera motion stays sharp, lower tiers omit the effect, and the runtime's Motion blur and Reduce motion preferences remain authoritative.
 
 On engine 1.53.0 and later, browser play through WebGL 2 compiles a frame's shader programs together and holds that frame until they are linked, blends skinned meshes in one pass, reuses the window pass's depth, and uses a hardware WebGL 2 context when WebGPU's adapter is software.
 
-On engine 1.55.0 (host API minor 55), slow devices get the engine's resolution and quality budget at the lowest graphics levels.
+On engine 1.62.0 (host API minor 62), slow devices get the engine's resolution and quality budget at the lowest graphics levels.

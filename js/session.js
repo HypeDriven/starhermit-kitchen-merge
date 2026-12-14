@@ -5,7 +5,7 @@
 // a round runs the same on every machine and in play scripts.
 import {
   createGame, applyCommand, advance, legalActions, totalScore,
-  serializeState, stateHash, makeReplayEnvelope, recordCommand, closeEnvelope,
+  serializeState, stateHash, makeReplayEnvelope, recordCommand, closeEnvelope, orderNeedsDish,
 } from './rules.js';
 
 export { TICK_MS } from './rules.js';
@@ -122,6 +122,8 @@ export class Session {
     const actions = legalActions(this.state);
     const submit = actions.find((a) => a.kind === 'submit');
     if (submit) return { action: submit, text: 'Serve the dish on the highlighted cell.' };
+    const cook = actions.find((a) => a.kind === 'cook' && this.state.orders.some((o) => o.finish && orderNeedsDish({ ...o, finish: false }, this.state.board[a.cell])));
+    if (cook) return { action: cook, text: 'Finish the highlighted dish on the stove.' };
     const merge = actions.find((a) => a.kind === 'merge');
     if (merge) return { action: merge, text: 'Merge the two highlighted items.' };
     const spawn = actions.find((a) => a.kind === 'spawn');
@@ -143,7 +145,7 @@ export const store = {
   },
   saveSettings(s) { lsSet('settings', s); },
   getProgress() {
-    return { journeyStage: 0, stars: {}, tutorialsDone: [], achievements: {}, playDays: [], masteryDone: 0, ...lsGet('progress', {}) };
+    return { journeyStage: 0, stars: {}, tutorialsDone: [], achievements: {}, playDays: [], masteryDone: 0, recipes: {}, room: { served: 0, placed: {} }, kitchens: {}, ...lsGet('progress', {}) };
   },
   saveProgress(p) { lsSet('progress', p); },
   getScores() { return lsGet('scores', {}); },

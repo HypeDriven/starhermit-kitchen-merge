@@ -1,7 +1,7 @@
 // Offline content validator runner: proves basic legality, reachable goals,
 // bounded duration and absence of soft locks for all shipped content.
-import { validateAll, JOURNEY_LEVELS, CHALLENGES, TUTORIALS, dailyLevel } from '../js/content.js';
-import { createGame, legalActions, applyCommand, advance, MAX_TIER, FAMILIES } from '../js/rules.js';
+import { validateAll, JOURNEY_LEVELS, CHALLENGES, KITCHENS, TUTORIALS, dailyLevel } from '../js/content.js';
+import { createGame, legalActions, applyCommand, advance, MAX_TIER, FAMILIES, orderNeedsDish } from '../js/rules.js';
 
 let failed = 0;
 
@@ -14,7 +14,7 @@ console.log('Validated ' + report.length + ' content entries: ' + report.filter(
 // Soft-lock probe: from the initial state of every level, there is always at
 // least one legal action, and greedy play can fulfill an order.
 const levels = [
-  ...JOURNEY_LEVELS, ...CHALLENGES.map((c) => c.level),
+  ...JOURNEY_LEVELS, ...CHALLENGES.map((c) => c.level), ...KITCHENS.map((k) => k.level),
   dailyLevel('2026-08-29'),
 ];
 for (const lv of levels) {
@@ -36,11 +36,13 @@ for (const lv of levels) {
     // Spawn from the station whose family matches the most urgent order.
     let spawn = null;
     if (s.orders.length) {
-      const want = [...s.orders].sort((a, b) => a.timeLeft - b.timeLeft)[0].family;
+      const first = [...s.orders].sort((a, b) => a.timeLeft - b.timeLeft)[0];
+      const want = (first.dishes ? first.dishes.find((d) => !d.served) : first).family;
       spawn = acts.find((a) => a.kind === 'spawn' && s.board[a.gen].family === want);
     }
     spawn = spawn || acts.find((a) => a.kind === 'spawn');
-    const pick = acts.find((a) => a.kind === 'submit') || merges[0] || spawn || acts[0];
+    const cook = acts.find((a) => a.kind === 'cook' && s.orders.some((o) => o.finish && orderNeedsDish({ ...o, finish: false }, s.board[a.cell])));
+    const pick = acts.find((a) => a.kind === 'submit') || cook || merges[0] || spawn || acts[0];
     if (pick) {
       const before = s.fulfilled;
       applyCommand(s, lv, { id: 'v' + guard, ...pick });

@@ -1,6 +1,7 @@
 tests/
 tools/
 spec.md
+todo.md
 coverart.png
 
 # Monolith locale tables. The game loads assets/l10n/<kind>/<locale>.json.

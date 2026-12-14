@@ -5,7 +5,7 @@
 import { readFileSync, readdirSync } from 'node:fs';
 import { join } from 'node:path';
 import { FAMILIES } from '../js/rules.js';
-import { THEMES, TUTORIALS, CHALLENGES, ACHIEVEMENTS } from '../js/content.js';
+import { THEMES, TUTORIALS, CHALLENGES, ACHIEVEMENTS, KITCHENS, ROOM_ITEMS, ASK_LINES, THANKS_LINES } from '../js/content.js';
 
 const ROOT = new URL('..', import.meta.url).pathname;
 const unescape = (s) => s.replace(/\\(['"\\])/g, '$1');
@@ -32,9 +32,13 @@ export function contentKeys() {
   for (const t of TUTORIALS) add(t.title, t.brief);
   for (const c of CHALLENGES) add(c.name, c.blurb);
   for (const a of ACHIEVEMENTS) add(a.name);
+  for (const k of KITCHENS) add(k.name, k.blurb);
+  for (const r of ROOM_ITEMS) add(r.name);
+  ASK_LINES.forEach((l) => add(l));
+  THANKS_LINES.forEach((l) => add(l));
   // Refusals (rules.js explainInvalid / applyCommand) and hints (session.js) are shown via T().
   const rules = readFileSync(join(ROOT, 'js/rules.js'), 'utf8');
-  const explain = rules.slice(rules.indexOf('function explainInvalid'), rules.indexOf('function explainInvalid') + 2000);
+  const explain = rules.slice(rules.indexOf('function explainInvalid'), rules.indexOf('function explainInvalid') + 3500);
   for (const m of explain.matchAll(/return '([^']+)';/g)) add(m[1]);
   add('The round has ended.');
   const session = readFileSync(join(ROOT, 'js/session.js'), 'utf8');
