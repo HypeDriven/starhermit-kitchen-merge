@@ -126,7 +126,7 @@
     "favicon.png.ktx2": {"sha256": "d8a056f10d46ef740082f20724609e53f55b8a51c6c6ccd306cb6667e7e2348f", "size": 87776},
     "icon.png": {"sha256": "9b53c999f74bbd90ce67e8cd4cd91f3ea921e6df0a2a5f316f87a128acdaffa9", "size": 7861},
     "icon.png.ktx2": {"sha256": "d8a056f10d46ef740082f20724609e53f55b8a51c6c6ccd306cb6667e7e2348f", "size": 87776},
-    "index.html": {"sha256": "6a3a93d4bc921c33b834bbf817b5165b1b23e6f1c8fb3fc7fca5036db2b23eff", "size": 1785},
+    "index.html": {"sha256": "a2c47a260394c236146e9de33733fc1ae8961764183956842cd7824536bf0257", "size": 1785},
     "js/content.js": {"sha256": "239882791f19388fb85efa7c23f5a68138b3cd22e98c369dd6dd287f4ec641ff", "size": 12237},
     "js/rules.js": {"sha256": "8cc2dd416850cb2ea34cac29df590b414547fd37f6ca3b7545b3e3a606cd6511", "size": 20572},
     "js/save.js": {"sha256": "bc522f02a9f5befecee2e89a31dd414fe1c3055f24684de8500a46bc11be271e", "size": 4699},
@@ -142,7 +142,7 @@
     "native/render.ts": {"sha256": "252e45019c6762dbfcbe9368505c7023cc2356e1be79de201adac1e94be4797e", "size": 28871},
     "native/screens.ts": {"sha256": "d77e234e541390e9c2642803c44914cc27dd9ad79e36056408198103d208b90d", "size": 48359},
     "native/style.ts": {"sha256": "66fb1df119e937a8573593c80d5af74c38eb877a7bd1b66bc02bdf6ee4579204", "size": 3119},
-    "publication.json": {"sha256": "4d799c2c82528994f0a7cfb704380768b9857c867d134d8774226f3d581ead9b", "size": 4201},
+    "publication.json": {"sha256": "1915727d427294098fe4f5c9350e5e1e55fcaba622f77c93f8d6e8fa74d6cd44", "size": 4201},
     "score-script.js": {"sha256": "4133359e8234cac920651c89f79485aa401cdca970720662e50150de4431f600", "size": 2487},
     "sfx/action-denied.opus": {"sha256": "60705301310ceae387b357fe79346fcb4fc2fe083e58b2b0e8deb25fdfb6e8e7", "size": 13687},
     "sfx/discard-item.opus": {"sha256": "b89b2ac7e68f26405b71d05abd7dc9a95bf5e5be1b941b8c1131f9e327945d29", "size": 14290},
@@ -161,7 +161,7 @@
     "sfx/time-warning.opus": {"sha256": "f91135c6a2637090489a7dee1d704c69b13910ae1f9bfaefbdf3ec312abcd2c1", "size": 44111},
     "sfx/timer-tick.opus": {"sha256": "385705fb7b65a10393fadc9e03e9aa89ad784598624b317d57e260a49a58179f", "size": 11689},
     "sfx/ui-confirm.opus": {"sha256": "7ed7e020cfe2fc9dc3180bde8359a4c84bf881eef45c172efb37b44e05d08493", "size": 11335},
-    "starhermit.txt": {"sha256": "9fb7b166cf75ee934bddbc5132d57dab4d0e8a462bc2f5c0f04cd5efd9efff40", "size": 1890}
+    "starhermit.txt": {"sha256": "42804e52ff15565211d95d6488412a70893b66bc06c06453d2d0887bceca44f7", "size": 1890}
   },
   "excluded": ["assets/localization/common.json", "assets/strings.json", "coverart.png", "node_modules/", "package-lock.json", "package.json", "spec.md", "tests/", "todo.md", "tools/", "tsconfig.json"],
   "format": 1
