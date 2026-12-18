@@ -12,7 +12,7 @@
     "metadataSource": "starhermit.txt",
     "createdAt": "2026-09-01T07:01:03.972055+00:00",
     "coverArtSource": "manifest",
-    "coverArtUpdatedAt": "2026-12-17T15:20:46.196271+00:00",
+    "coverArtUpdatedAt": "2026-12-18T17:27:55.242004+00:00",
     "submittedByUserId": "2712e04e-461b-4d23-81ae-e40b429128a8",
     "submittedByUsername": "starhermit",
     "hosting": {
@@ -22,9 +22,9 @@
       "pinnedCommitSha": null,
       "deployedCommitSha": null,
       "deployError": null,
-      "deployedAt": "2026-12-17T15:20:46.181398+00:00",
+      "deployedAt": "2026-12-18T17:27:55.229324+00:00",
       "externalLaunchUrl": null,
-      "engineVersion": "1.71.0",
+      "engineVersion": "1.72.0",
       "deployWarning": null
     },
     "description": "Grow and merge ingredients into finished dishes, then serve orders before their timers expire.",
@@ -36,10 +36,10 @@
     "links": [],
     "isDisabled": false
   },
-  "publishedAt": "2026-12-17T15:20:46.375Z",
-  "sourceCommit": "e4896e1c6fec18d3b918270c59730c2aecefec11",
-  "bytesReceived": 2855157,
-  "archiveSha256": "31d0a06ae06c813962744cb478fbf9754fa4d001c4ac6408ef7ecb7be480d2bd",
+  "publishedAt": "2026-12-18T17:27:55.363Z",
+  "sourceCommit": "3c393857f05d376969a169a33ec92025d2bcabe7",
+  "bytesReceived": 2855147,
+  "archiveSha256": "d7be6ad9cba62d4b459ff37aea5bc327def136e89686fefbe74e84e3d8ad89fd",
   "indexSha256": "0449d96d933e7ea0fb67d29d297d2d04feb4ad115484ef9253aacdc4ec6b24c9",
   "result": {
     "staged": false,
@@ -48,10 +48,10 @@
     "clientPublished": true,
     "serverImageLoaded": false,
     "imageDigest": null,
-    "bytesReceived": 2855157,
+    "bytesReceived": 2855147,
     "mode": "replace",
     "filesRemoved": 0,
-    "engineVersion": "1.71.0",
+    "engineVersion": "1.72.0",
     "deployWarning": null
   },
   "liveVerification": {
